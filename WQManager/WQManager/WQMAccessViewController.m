@@ -9,10 +9,7 @@
     NSDictionary *_environment;
     BOOL _checking;
     NSUInteger _checkGeneration;
-    BOOL _transitionFinished;
-    NSDictionary *_pendingEnvironment;
-    NSUInteger _pendingGeneration;
-    BOOL _hasPendingResult;
+    BOOL _hasAppeared;
 }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad
@@ -20,7 +17,6 @@
     [super viewDidLoad];
     self.title = WQML(@"ACCESS_TITLE", @"访问能力");
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
-    WQMSettingsApplyTransparentNavigationBarAppearance(self.navigationItem);
     self.tableView.backgroundColor = WQMTheme.canvasColor;
     WQMSettingsApplyLargeTitleTopSpacing(self.tableView, 16);
     self.tableView.cellLayoutMarginsFollowReadableWidth = YES;
@@ -30,46 +26,68 @@
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
-    _transitionFinished = !animated;
-    _hasPendingResult = NO;
-    _pendingEnvironment = nil;
     // Every entry re-checks all five rows from scratch; never show the
     // previous entry's saved state while checking.
     _environment = nil;
     _checking = YES;
     NSUInteger generation = ++_checkGeneration;
-    [self.tableView reloadData];
+    [self applyCurrentState];
     BOOL protectedData = UIApplication.sharedApplication.protectedDataAvailable;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSDictionary *environment = [WQMAccessDiagnostics environmentWithProtectedDataAvailable:protectedData];
         [WQMExtraTools consumeSavedTokens];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != self->_checkGeneration) return;
-            if (!self->_transitionFinished) {
-                // Keep the result until the push transition ends; reloading
-                // mid-transition re-lays-out the table and the card jumps.
-                self->_pendingEnvironment = environment;
-                self->_pendingGeneration = generation;
-                self->_hasPendingResult = YES;
-                return;
-            }
             self->_environment = environment;
             self->_checking = NO;
-            [self.tableView reloadData];
+            [self applyCurrentState];
         });
     });
 }
 - (void)viewDidAppear:(BOOL)animated
 {
     [super viewDidAppear:animated];
-    _transitionFinished = YES;
-    if (!_hasPendingResult) return;
-    _hasPendingResult = NO;
-    if (_pendingGeneration != _checkGeneration) return;
-    _environment = _pendingEnvironment;
-    _pendingEnvironment = nil;
-    _checking = NO;
-    [self.tableView reloadData];
+    _hasAppeared = YES;
+}
+// Update in place: sections 0/1 keep their row counts, so visible cells are
+// reconfigured directly; only section 2 changes row count (checking row ->
+// one row per activated path), handled with a local batch update. A
+// whole-table reloadData re-lays-out the table and the card jumps.
+- (void)applyCurrentState
+{
+    if (!_hasAppeared) {
+        // First entry: the table has not been laid out yet.
+        [self.tableView reloadData];
+        return;
+    }
+    NSInteger oldRows = [self.tableView numberOfRowsInSection:2];
+    NSInteger newRows = [self tableView:self.tableView numberOfRowsInSection:2];
+    for (NSIndexPath *indexPath in self.tableView.indexPathsForVisibleRows) {
+        if (indexPath.section == 2) continue;
+        UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:indexPath];
+        if (cell) [self configureCell:cell indexPath:indexPath];
+    }
+    [self.tableView performBatchUpdates:^{
+        if (newRows > oldRows) {
+            NSMutableArray<NSIndexPath *> *insert = [NSMutableArray array];
+            for (NSInteger row = oldRows; row < newRows; row++)
+                [insert addObject:[NSIndexPath indexPathForRow:row inSection:2]];
+            [self.tableView insertRowsAtIndexPaths:insert
+                                  withRowAnimation:UITableViewRowAnimationNone];
+        } else if (newRows < oldRows) {
+            NSMutableArray<NSIndexPath *> *remove = [NSMutableArray array];
+            for (NSInteger row = newRows; row < oldRows; row++)
+                [remove addObject:[NSIndexPath indexPathForRow:row inSection:2]];
+            [self.tableView deleteRowsAtIndexPaths:remove
+                                  withRowAnimation:UITableViewRowAnimationNone];
+        }
+        NSMutableArray<NSIndexPath *> *reload = [NSMutableArray array];
+        for (NSInteger row = 0; row < MIN(oldRows, newRows); row++)
+            [reload addObject:[NSIndexPath indexPathForRow:row inSection:2]];
+        if (reload.count)
+            [self.tableView reloadRowsAtIndexPaths:reload
+                                  withRowAnimation:UITableViewRowAnimationNone];
+    } completion:nil];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
@@ -91,20 +109,18 @@
     if (indexPath.row == 0) {
         if ([WQMExtraTools savedTokenCount] > 0) return;
         NSUInteger ok = [WQMExtraTools importTokensFromPasteboard];
-        [self.tableView reloadData];
+        [self applyCurrentState];
         [WQMAlertPresenter showToast:ok
             ? WQML(@"SANDBOX_TOKEN_IMPORTED", @"已导入 Token")
             : WQML(@"SANDBOX_TOKEN_IMPORT_FAILED", @"导入失败")];
     } else if ([WQMExtraTools savedTokenCount] > 0) {
         [WQMExtraTools clearSavedTokens];
-        [self.tableView reloadData];
+        [self applyCurrentState];
         [WQMAlertPresenter showToast:WQML(@"SANDBOX_TOKEN_CLEARED", @"已清除 Token")];
     }
 }
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+- (void)configureCell:(UITableViewCell *)cell indexPath:(NSIndexPath *)indexPath
 {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"access"];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"access"];
     UIListContentConfiguration *content = cell.defaultContentConfiguration;
     WQMSettingsStyleListContent(content);
     WQMSettingsApplyMinimumRowHeight(cell);
@@ -126,7 +142,7 @@
         cell.selectionStyle = enabled ? UITableViewCellSelectionStyleDefault
                                       : UITableViewCellSelectionStyleNone;
         cell.contentConfiguration = content;
-        return cell;
+        return;
     }
     if (indexPath.section == 2) {
         if (_checking) {
@@ -135,7 +151,7 @@
             content.textProperties.color = WQMTheme.textSecondaryColor;
             content.text = WQML(@"DETECTING", @"检测中");
             cell.contentConfiguration = content;
-            return cell;
+            return;
         }
         NSArray<NSString *> *roots = [WQMExtraTools tokenCoveredRoots];
         NSUInteger saved = [WQMExtraTools savedTokenCount];
@@ -154,7 +170,7 @@
             content.text = WQML(@"SANDBOX_TOKEN_NOT_IMPORTED", @"尚未导入 Token");
         }
         cell.contentConfiguration = content;
-        return cell;
+        return;
     }
     NSInteger row = indexPath.row;
     content.text = @[
@@ -170,7 +186,7 @@
         content.secondaryTextProperties.color = WQMTheme.textSecondaryColor;
         content.secondaryText = WQML(@"DETECTING", @"检测中");
         cell.contentConfiguration = content;
-        return cell;
+        return;
     }
     BOOL ok = NO;
     NSString *detail = nil;
@@ -205,6 +221,12 @@
     content.secondaryTextProperties.color = ok ? WQMTheme.textSecondaryColor : UIColor.tertiaryLabelColor;
     content.secondaryText = detail;
     cell.contentConfiguration = content;
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"access"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"access"];
+    [self configureCell:cell indexPath:indexPath];
     return cell;
 }
 @end

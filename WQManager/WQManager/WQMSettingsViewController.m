@@ -144,7 +144,6 @@ typedef NS_ENUM(NSInteger, WQMSettingsSection) {
     [super viewDidLoad];
     self.title = WQML(@"ICON_SOURCE_TITLE", @"图标订阅源");
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
-    WQMSettingsApplyTransparentNavigationBarAppearance(self.navigationItem);
     self.view.backgroundColor = WQMTheme.canvasColor;
     self.tableView.backgroundColor = WQMTheme.canvasColor;
     self.tableView.separatorColor = WQMTheme.separatorColor;
@@ -899,7 +898,7 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
 
 - (void)clearIndexTapped
 {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"清除App索引和图标缓存？"
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"清除应用索引和图标缓存？"
                                                                    message:nil
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:WQML(@"CANCEL", @"取消") style:UIAlertActionStyleCancel handler:nil]];

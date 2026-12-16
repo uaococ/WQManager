@@ -1062,8 +1062,6 @@ static NSArray<NSDictionary *> *WQMGestaltComputeDiff(NSDictionary *before, NSDi
 @property (nonatomic) BOOL hasWriteAccess;
 @property (nonatomic) BOOL promptedBuildMismatch;
 @property (nonatomic, strong) WKWebView *respringWebView;
-@property (nonatomic) BOOL transitionFinished;
-@property (nonatomic) BOOL hasPendingFinishLoad;
 @end
 
 @implementation WQMGestaltViewController
@@ -1078,7 +1076,6 @@ static NSArray<NSDictionary *> *WQMGestaltComputeDiff(NSDictionary *before, NSDi
     [super viewDidLoad];
     self.title = @"Gestalt";
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
-    WQMSettingsApplyTransparentNavigationBarAppearance(self.navigationItem);
     self.tableView.backgroundColor = WQMTheme.canvasColor;
     self.view.tintColor = WQMTheme.highlightColor;
     WQMSettingsApplyLargeTitleTopSpacing(self.tableView, 16);
@@ -1098,18 +1095,6 @@ static NSArray<NSDictionary *> *WQMGestaltComputeDiff(NSDictionary *before, NSDi
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
-    self.transitionFinished = !animated;
-    [self.tableView reloadData];
-}
-
-- (void)viewDidAppear:(BOOL)animated
-{
-    [super viewDidAppear:animated];
-    self.transitionFinished = YES;
-    if (!self.hasPendingFinishLoad) return;
-    self.hasPendingFinishLoad = NO;
-    [self refreshApplyButton];
-    [self.tableView reloadData];
 }
 
 - (NSMutableDictionary *)cacheExtra
@@ -1373,14 +1358,8 @@ static NSArray<NSDictionary *> *WQMGestaltComputeDiff(NSDictionary *before, NSDi
 - (void)finishLoad
 {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!self.transitionFinished) {
-            // Keep the result until the push transition ends; reloading
-            // mid-transition re-lays-out the table and the card jumps.
-            self.hasPendingFinishLoad = YES;
-            return;
-        }
         [self refreshApplyButton];
-        [self.tableView reloadData];
+        [self updateVisibleCells];
     });
 }
 
@@ -1632,13 +1611,18 @@ static NSArray<NSDictionary *> *WQMGestaltComputeDiff(NSDictionary *before, NSDi
         default: return 4;
     }
 }
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+// Row counts never change on this page, so state changes reconfigure the
+// visible cells in place; a whole-table reloadData re-lays-out the table
+// and the card jumps.
+- (void)updateVisibleCells
 {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"gestalt"];
-    if (!cell) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1
-                                      reuseIdentifier:@"gestalt"];
+    for (NSIndexPath *indexPath in self.tableView.indexPathsForVisibleRows) {
+        UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:indexPath];
+        if (cell) [self configureCell:cell indexPath:indexPath];
     }
+}
+- (void)configureCell:(UITableViewCell *)cell indexPath:(NSIndexPath *)indexPath
+{
     cell.backgroundColor = WQMTheme.surfaceColor;
     cell.separatorInset = UIEdgeInsetsMake(0, 16, 0, 14);
     cell.textLabel.font = WQMScaledFont(16, UIFontWeightMedium, UIFontTextStyleBody, 30);
@@ -1659,7 +1643,7 @@ static NSArray<NSDictionary *> *WQMGestaltComputeDiff(NSDictionary *before, NSDi
         cell.textLabel.text = @"当前系统版本已封堵 worse_query 漏洞";
         cell.textLabel.textColor = UIColor.systemRedColor;
         cell.detailTextLabel.text = @"iOS 27.3 beta 2+（及 26.7.3+）无法写入，最高支持 27.3 beta 1，建议停留在 27.2.1。";
-        return cell;
+        return;
     }
     if (section == 0) {
         NSArray *titles = @[@"本机型号", @"型号名称", @"系统版本"];
@@ -1669,7 +1653,7 @@ static NSArray<NSDictionary *> *WQMGestaltComputeDiff(NSDictionary *before, NSDi
                             [@"iOS " stringByAppendingString:UIDevice.currentDevice.systemVersion]];
         cell.textLabel.text = titles[row];
         cell.detailTextLabel.text = values[row];
-        return cell;
+        return;
     }
     if (section == 1) {
         if (row == 0) {
@@ -1703,7 +1687,7 @@ static NSArray<NSDictionary *> *WQMGestaltComputeDiff(NSDictionary *before, NSDi
             }];
             cell.detailTextLabel.attributedText = text;
         }
-        return cell;
+        return;
     }
     if (section == 2) {
         cell.textLabel.text = row == 0 ? @"解除国行设备 eSIM 限制" : @"无线局域网显示为 Wi-Fi";
@@ -1715,7 +1699,7 @@ static NSArray<NSDictionary *> *WQMGestaltComputeDiff(NSDictionary *before, NSDi
         [toggle addTarget:self action:@selector(cacheToggleChanged:)
          forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = toggle;
-        return cell;
+        return;
     }
     NSArray *actions = @[@"注销设备", @"清除并重建缓存", @"重新生成原始备份", @"一键恢复原始配置"];
     cell.textLabel.text = actions[row];
@@ -1728,26 +1712,35 @@ static NSArray<NSDictionary *> *WQMGestaltComputeDiff(NSDictionary *before, NSDi
         cell.textLabel.textColor = UIColor.secondaryLabelColor;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     }
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"gestalt"];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1
+                                      reuseIdentifier:@"gestalt"];
+    }
+    [self configureCell:cell indexPath:indexPath];
     return cell;
 }
 - (void)regionToggleChanged:(UISwitch *)toggle
 {
-    if (!self.loaded) { [self.tableView reloadData]; return; }
+    if (!self.loaded) { [self updateVisibleCells]; return; }
     if (toggle.tag == 1) {
         if (toggle.on) [self applyRegionCode]; else [self restoreRegionCode];
     } else {
         if (toggle.on) [self applySales]; else [self restoreSales];
     }
     [self refreshApplyButton];
-    [self.tableView reloadData];
+    [self updateVisibleCells];
 }
 - (void)cacheToggleChanged:(UISwitch *)toggle
 {
-    if (!self.loaded) { [self.tableView reloadData]; return; }
+    if (!self.loaded) { [self updateVisibleCells]; return; }
     if (toggle.tag == 10) [self setEsim:toggle.on];
     else [self setWifi:toggle.on];
     [self refreshApplyButton];
-    [self.tableView reloadData];
+    [self updateVisibleCells];
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
 {
@@ -1773,7 +1766,7 @@ static NSArray<NSDictionary *> *WQMGestaltComputeDiff(NSDictionary *before, NSDi
                 if (codeOn) [self applyRegionCode];
                 if (salesOn) [self applySales];
                 [self refreshApplyButton];
-                [self.tableView reloadData];
+                [self updateVisibleCells];
             }]];
         }
         [sheet addAction:[UIAlertAction actionWithTitle:@"取消"
@@ -1802,7 +1795,7 @@ static NSArray<NSDictionary *> *WQMGestaltComputeDiff(NSDictionary *before, NSDi
                     weakSelf.staged = [NSMutableDictionary dictionary];
                     weakSelf.baseline = @{};
                     [weakSelf refreshApplyButton];
-                    [weakSelf.tableView reloadData];
+                    [weakSelf updateVisibleCells];
                     UIAlertController *done = [UIAlertController
                         alertControllerWithTitle:@"已准备缓存重建！"
                         message:@"已移除当前 MobileGestalt 缓存并将旧备份安全归档。请立即【手动重启你的设备】，系统将在开机时从硬件熔丝重新生成 100% 纯净的参数。"

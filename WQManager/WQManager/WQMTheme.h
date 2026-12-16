@@ -54,10 +54,6 @@ FOUNDATION_EXPORT const CGFloat WQMSettingsLargeTitleTopSpacing;
 /// section exactly as they were.
 FOUNDATION_EXPORT void WQMSettingsApplyLargeTitleTopSpacing(UITableView *tableView,
                                                             CGFloat firstContentOffset);
-/// Gives a Settings subpage the same transparent navigation-bar appearance
-/// (standard, compact and scroll-edge) as the Settings root page, so the
-/// back-button capsule is not re-laid-out once the push transition ends.
-FOUNDATION_EXPORT void WQMSettingsApplyTransparentNavigationBarAppearance(UINavigationItem *item);
 /// The Settings first level's row metrics, for the pages under it: title
 /// 16 medium, detail 12.5, 9pt above and below, rows at least 58 tall.
 /// Styles a list content configuration's fonts and insets...

@@ -213,7 +213,6 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
 {
     [super viewDidLoad];
     self.title = WQML(@"LENS_TRASH_TITLE", @"回收站");
-    WQMSettingsApplyTransparentNavigationBarAppearance(self.navigationItem);
     self.tableView.backgroundColor = WQMTheme.canvasColor;
     self.tableView.separatorColor = WQMTheme.separatorColor;
     self.tableView.rowHeight = UITableViewAutomaticDimension;

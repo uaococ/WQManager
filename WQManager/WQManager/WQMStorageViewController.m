@@ -16,10 +16,6 @@ static NSString *WQMStorageBytes(unsigned long long bytes)
 @property (nonatomic, strong, nullable) WQMStorageBreakdown *breakdown;
 @property (nonatomic) BOOL computing;
 @property (nonatomic) NSUInteger generation;
-@property (nonatomic) BOOL transitionFinished;
-@property (nonatomic, strong, nullable) WQMStorageBreakdown *pendingBreakdown;
-@property (nonatomic) NSUInteger pendingGeneration;
-@property (nonatomic) BOOL hasPendingResult;
 
 @end
 
@@ -34,7 +30,6 @@ static NSString *WQMStorageBytes(unsigned long long bytes)
 {
     [super viewDidLoad];
     self.title = WQML(@"STORAGE_TITLE", @"存储占用");
-    WQMSettingsApplyTransparentNavigationBarAppearance(self.navigationItem);
     self.view.backgroundColor = WQMTheme.canvasColor;
     self.tableView.backgroundColor = WQMTheme.canvasColor;
     // First section carries a header; the shared distance is to it.
@@ -65,23 +60,7 @@ static NSString *WQMStorageBytes(unsigned long long bytes)
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
-    self.transitionFinished = !animated;
-    self.hasPendingResult = NO;
-    self.pendingBreakdown = nil;
     [self refresh];
-}
-
-- (void)viewDidAppear:(BOOL)animated
-{
-    [super viewDidAppear:animated];
-    self.transitionFinished = YES;
-    if (!self.hasPendingResult) return;
-    self.hasPendingResult = NO;
-    if (self.pendingGeneration != self.generation) return;
-    self.breakdown = self.pendingBreakdown;
-    self.pendingBreakdown = nil;
-    self.computing = NO;
-    [self.tableView reloadData];
 }
 
 - (void)refresh
@@ -89,7 +68,6 @@ static NSString *WQMStorageBytes(unsigned long long bytes)
     self.generation += 1;
     NSUInteger generation = self.generation;
     self.computing = YES;
-    [self.tableView reloadData];
 
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -97,17 +75,9 @@ static NSString *WQMStorageBytes(unsigned long long bytes)
         dispatch_async(dispatch_get_main_queue(), ^{
             typeof(self) self = weakSelf;
             if (!self || self.generation != generation) return;
-            if (!self.transitionFinished) {
-                // Keep the result until the push transition ends; reloading
-                // mid-transition re-lays-out the table and the card jumps.
-                self.pendingBreakdown = breakdown;
-                self.pendingGeneration = generation;
-                self.hasPendingResult = YES;
-                return;
-            }
             self.breakdown = breakdown;
             self.computing = NO;
-            [self.tableView reloadData];
+            [self updateVisibleCells];
         });
     });
 }
@@ -133,12 +103,18 @@ static NSString *WQMStorageBytes(unsigned long long bytes)
                 @"备份列表只显示校验通过的备份；中断或校验失败的目录不会出现在列表里，但仍占用空间。");
 }
 
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+// Reconfigure the visible cells in place; a whole-table reloadData
+// re-lays-out the table and the card (and back capsule) jumps.
+- (void)updateVisibleCells
 {
-    static NSString *identifier = @"storage";
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
-                                             reuseIdentifier:identifier];
+    for (NSIndexPath *indexPath in self.tableView.indexPathsForVisibleRows) {
+        UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:indexPath];
+        if (cell) [self configureCell:cell row:indexPath.row];
+    }
+}
+
+- (void)configureCell:(UITableViewCell *)cell row:(NSInteger)row
+{
     UIListContentConfiguration *content = cell.defaultContentConfiguration;
     WQMSettingsStyleListContent(content);
     WQMSettingsApplyMinimumRowHeight(cell);
@@ -152,7 +128,7 @@ static NSString *WQMStorageBytes(unsigned long long bytes)
     WQMStorageBreakdown *breakdown = self.breakdown;
     NSString *placeholder = self.computing ? WQML(@"STORAGE_COMPUTING", @"正在计算…") : @"—";
 
-    switch (indexPath.row) {
+    switch (row) {
         case 0:
             content.text = WQML(@"STORAGE_BACKUPS", @"备份");
             content.secondaryText = breakdown
@@ -195,6 +171,15 @@ static NSString *WQMStorageBytes(unsigned long long bytes)
     }
     content.imageProperties.tintColor = WQMTheme.textPrimaryColor;
     cell.contentConfiguration = content;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    static NSString *identifier = @"storage";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
+                                             reuseIdentifier:identifier];
+    [self configureCell:cell row:indexPath.row];
     return cell;
 }
 
