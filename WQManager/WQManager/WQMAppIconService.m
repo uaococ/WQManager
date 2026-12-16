@@ -1,0 +1,2117 @@
+//
+//  WQMAppIconService.m
+//  WQManager
+//
+//  SPDX-License-Identifier: GPL-3.0-or-later
+//
+//  The bundle-icon fallback is compatible with the approach documented by
+//  WQFiles. Scheduling, cancellation, disk caching, placeholders, and UI
+//  ownership are WQManager-specific.
+//
+
+#import "WQMAppIconService.h"
+#import "WQAccess.h"
+#import "WQLaunchServices.h"
+#import "WQMTheme.h"
+#import "WQMRenderedIconData.h"
+
+#import <dlfcn.h>
+#import <math.h>
+#import <objc/message.h>
+#import <stdint.h>
+#import <stdlib.h>
+#import <sys/stat.h>
+
+NSNotificationName const WQMAppIconDidResolveNotification = @"WQMAppIconDidResolveNotification";
+NSNotificationName const WQMAppIconSourcesDidChangeNotification = @"WQMAppIconSourcesDidChangeNotification";
+NSString *const WQMAppIconBundleIdentifierKey = @"bundleIdentifier";
+
+static const NSTimeInterval WQMAppIconDiskCacheAge = 7 * 24 * 60 * 60;
+
+static BOOL WQMAppIconLooksUsable(UIImage *image);
+static NSArray<NSString *> *WQMAppIconSourceURLs(void);
+static void WQMAppIconFinishRemote(NSString *bundleIdentifier, NSUInteger generation);
+static BOOL WQMAppIconLooksLikeKnownPlaceholder(UIImage *image);
+static UIImage *WQMIconServicesIcon(NSString *bundleIdentifier);
+static NSString *WQMAppIconStamp(NSString *bundleIdentifier);
+static NSString *WQMAppIconDigestOfImage(UIImage *image);
+static BOOL WQMAppIconIsKnownGenericPlaceholderImage(UIImage *image);
+
+#if DEBUG
+static BOOL WQMAppIconDebugSourceDisabled(NSString *key)
+{
+    return [NSProcessInfo.processInfo.environment[key] boolValue];
+}
+static BOOL WQMAppIconDebugLoggingEnabled(void)
+{
+    return [NSProcessInfo.processInfo.environment[@"WQM_ICON_DEBUG"] boolValue];
+}
+#endif
+
+@interface UIImage (WQMPrivateIcon)
++ (UIImage *)_applicationIconImageForBundleIdentifier:(NSString *)bundleIdentifier
+                                               format:(int)format
+                                                scale:(CGFloat)scale;
+@end
+
+static NSCache<NSString *, UIImage *> *WQMAppIconMemoryCache(void)
+{
+    static NSCache *cache;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        cache = [NSCache new];
+        cache.countLimit = 256;
+    });
+    return cache;
+}
+
+static NSOperationQueue *WQMAppIconWorkQueue(void)
+{
+    static NSOperationQueue *queue;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        queue = [NSOperationQueue new];
+        queue.name = @"com.mumu.wqmanager.app-icons";
+        queue.maxConcurrentOperationCount = 2;
+        queue.qualityOfService = NSQualityOfServiceUserInitiated;
+    });
+    return queue;
+}
+
+static NSMutableSet<NSString *> *WQMAppIconPendingIdentifiers(void)
+{
+    static NSMutableSet *identifiers;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ identifiers = [NSMutableSet new]; });
+    return identifiers;
+}
+
+static NSUInteger WQMAppIconGeneration;
+static CGFloat WQMAppIconRenderScale = 2.0;
+
+static CGFloat WQMAppIconCurrentScreenScale(void)
+{
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if ([scene isKindOfClass:UIWindowScene.class]) {
+            return ((UIWindowScene *)scene).screen.scale;
+        }
+    }
+    return 3.0;
+}
+
+static NSCache<NSString *, UIImage *> *WQMAppIconFallbackCache(void)
+{
+    static NSCache *cache;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        cache = [NSCache new];
+        cache.countLimit = 128;
+    });
+    return cache;
+}
+
+static NSURL *WQMAppIconDiskDirectory(void)
+{
+    static NSURL *directory;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSFileManager *fileManager = NSFileManager.defaultManager;
+        NSURL *cacheRoot = [[fileManager URLsForDirectory:NSCachesDirectory
+                                                 inDomains:NSUserDomainMask] firstObject];
+        NSURL *managerDirectory = [cacheRoot URLByAppendingPathComponent:@"WQManager"
+                                                              isDirectory:YES];
+        directory = [managerDirectory URLByAppendingPathComponent:@"AppIcons"
+                                                      isDirectory:YES];
+        [fileManager createDirectoryAtURL:directory
+              withIntermediateDirectories:YES
+                               attributes:nil
+                                    error:nil];
+    });
+    return directory;
+}
+
+static NSURL *WQMAppIconDiskURL(NSString *bundleIdentifier)
+{
+    NSCharacterSet *unsafe = [[NSCharacterSet characterSetWithCharactersInString:
+                               @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-"]
+                              invertedSet];
+    NSString *safe = [[bundleIdentifier componentsSeparatedByCharactersInSet:unsafe]
+                      componentsJoinedByString:@"_"];
+    if (!safe.length) return nil;
+    return [WQMAppIconDiskDirectory() URLByAppendingPathComponent:
+            [safe stringByAppendingPathExtension:@"png"]];
+}
+
+#pragma mark - Disk index
+
+// Which version of each app its stored icon was taken from (shortVersion|bundleVersion|bundle
+// folder), and that it passed the placeholder checks. An icon stays until its app changes:
+// no fixed age, no checks again on every read; an app no longer installed keeps its icon
+// (its backups still show it).
+static NSMutableDictionary<NSString *, NSString *> *WQMAppIconIndex(void)
+{
+    static NSMutableDictionary *index;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSURL *url = [WQMAppIconDiskDirectory() URLByAppendingPathComponent:@"index.plist"];
+        NSDictionary *stored = [NSDictionary dictionaryWithContentsOfURL:url];
+        index = [stored isKindOfClass:NSDictionary.class] ? [stored mutableCopy] : [NSMutableDictionary new];
+    });
+    return index;
+}
+
+/// Written a moment after the last change, not once per icon.
+static void WQMAppIconSaveIndexSoon(void)
+{
+    static BOOL scheduled;
+    @synchronized (WQMAppIconIndex()) {
+        if (scheduled) return;
+        scheduled = YES;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSDictionary *snapshot;
+        @synchronized (WQMAppIconIndex()) {
+            scheduled = NO;
+            snapshot = [WQMAppIconIndex() copy];
+        }
+        [snapshot writeToURL:[WQMAppIconDiskDirectory() URLByAppendingPathComponent:@"index.plist"] atomically:YES];
+    });
+}
+
+static NSString *WQMAppIconIndexStamp(NSString *bundleIdentifier)
+{
+    @synchronized (WQMAppIconIndex()) { return WQMAppIconIndex()[bundleIdentifier]; }
+}
+
+static void WQMAppIconSetIndexStamp(NSString *bundleIdentifier, NSString *stamp)
+{
+    @synchronized (WQMAppIconIndex()) {
+        if (stamp) WQMAppIconIndex()[bundleIdentifier] = stamp;
+        else [WQMAppIconIndex() removeObjectForKey:bundleIdentifier];
+    }
+    WQMAppIconSaveIndexSoon();
+}
+
+static UIImage *WQMAppIconDiskImage(NSString *bundleIdentifier)
+{
+    NSURL *url = WQMAppIconDiskURL(bundleIdentifier);
+    if (!url) return nil;
+    NSString *stored = WQMAppIconIndexStamp(bundleIdentifier);
+    NSString *current = WQMAppIconStamp(bundleIdentifier);
+    if (stored && current && ![stored isEqualToString:current]) {
+        // The app changed (updated or reinstalled): its icon may have too.
+        [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+        WQMAppIconSetIndexStamp(bundleIdentifier, nil);
+        return nil;
+    }
+    if (!stored) {
+        // Stored before the index existed: the old rule (a week), then it joins the index.
+        NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:url.path error:nil];
+        NSDate *modified = attributes[NSFileModificationDate];
+        if (!modified || -[modified timeIntervalSinceNow] > WQMAppIconDiskCacheAge) {
+            [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+            return nil;
+        }
+    }
+    UIImage *image = [UIImage imageWithContentsOfFile:url.path];
+    // Checked once when stored: an indexed icon only needs to have loaded.
+    BOOL bad = stored ? !WQMAppIconLooksUsable(image)
+                      : (!WQMAppIconLooksUsable(image) || WQMAppIconLooksLikeKnownPlaceholder(image) ||
+                         WQMAppIconIsKnownGenericPlaceholderImage(image));
+    if (bad) {
+        [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+        WQMAppIconSetIndexStamp(bundleIdentifier, nil);
+        return nil;
+    }
+    if (!stored) WQMAppIconSetIndexStamp(bundleIdentifier, current ?: @"-");
+    // A PNG read from disk is decoded the first time it is drawn, on the main thread while
+    // a list scrolls. This runs on the icon queue: decode it here instead.
+    return [image imageByPreparingForDisplay] ?: image;
+}
+
+static void WQMAppIconStoreDiskImage(UIImage *image, NSString *bundleIdentifier)
+{
+    NSURL *url = WQMAppIconDiskURL(bundleIdentifier);
+    NSData *data = url ? UIImagePNGRepresentation(image) : nil;
+    if (data && [data writeToURL:url options:NSDataWritingAtomic error:nil]) {
+        WQMAppIconSetIndexStamp(bundleIdentifier, WQMAppIconStamp(bundleIdentifier) ?: @"-");
+    }
+}
+
+static BOOL WQMAppIconLooksUsable(UIImage *image)
+{
+    if (!image.CGImage || image.size.width < 24 || image.size.height < 24) return NO;
+    CGFloat ratio = image.size.width / MAX(image.size.height, 1);
+    if (ratio < 0.85 || ratio > 1.18) return NO;
+
+    enum { sampleSide = 16 };
+    uint8_t pixels[sampleSide * sampleSide * 4] = {0};
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels, sampleSide, sampleSide, 8, sampleSide * 4,
+                                                  colorSpace,
+                                                  (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(colorSpace);
+    if (!context) return YES;
+    CGContextDrawImage(context, CGRectMake(0, 0, sampleSide, sampleSide), image.CGImage);
+    CGContextRelease(context);
+    NSUInteger minLuma = NSUIntegerMax, maxLuma = 0;
+    for (NSUInteger index = 0; index < sampleSide * sampleSide; index++) {
+        const uint8_t *rgba = pixels + index * 4;
+        NSUInteger luma = (NSUInteger)rgba[0] * 3 + (NSUInteger)rgba[1] * 6 + (NSUInteger)rgba[2];
+        minLuma = MIN(minLuma, luma);
+        maxLuma = MAX(maxLuma, luma);
+    }
+    return maxLuma - minLuma > 24;
+}
+
+static UIImage *WQMSystemIconForFormat(NSString *bundleIdentifier, int format)
+{
+    if (!bundleIdentifier.length ||
+        ![UIImage respondsToSelector:@selector(_applicationIconImageForBundleIdentifier:format:scale:)]) {
+        return nil;
+    }
+    return [UIImage _applicationIconImageForBundleIdentifier:bundleIdentifier
+                                                       format:format
+                                                        scale:WQMAppIconRenderScale];
+}
+
+static NSData *WQMAppIconFingerprint(UIImage *image)
+{
+    if (!image.CGImage) return nil;
+    enum { side = 12 };
+    uint8_t pixels[side * side * 4] = {0};
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels, side, side, 8, side * 4,
+                                                  colorSpace,
+                                                  (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(colorSpace);
+    if (!context) return nil;
+    CGContextDrawImage(context, CGRectMake(0, 0, side, side), image.CGImage);
+    CGContextRelease(context);
+    return [NSData dataWithBytes:pixels length:sizeof(pixels)];
+}
+
+static BOOL WQMAppIconFingerprintLooksLikePlaceholder(UIImage *image, NSData *placeholderFingerprint)
+{
+    NSData *fingerprint = WQMAppIconFingerprint(image);
+    if (!placeholderFingerprint || fingerprint.length != placeholderFingerprint.length) return NO;
+    const uint8_t *left = fingerprint.bytes;
+    const uint8_t *right = placeholderFingerprint.bytes;
+    unsigned long difference = 0;
+    for (NSUInteger index = 0; index < fingerprint.length; index++) {
+        difference += (unsigned long)labs((long)left[index] - (long)right[index]);
+    }
+    return difference / fingerprint.length < 8;
+}
+
+static NSArray<NSData *> *WQMAppIconPlaceholderFingerprints(void)
+{
+    static NSArray<NSData *> *fingerprints;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSMutableArray<NSData *> *items = [NSMutableArray new];
+        NSArray<NSString *> *probeIdentifiers = @[
+            @"com.mumu.wqmanager.nonexistent-app",
+            @"cz.kolbi.wqfiles.no-such-app",
+        ];
+        for (NSString *probe in probeIdentifiers) {
+            for (NSNumber *format in @[@10, @8, @2, @0, @1]) {
+                NSData *fingerprint =
+                    WQMAppIconFingerprint(WQMSystemIconForFormat(probe, format.intValue));
+                if (!fingerprint) continue;
+                BOOL duplicate = NO;
+                for (NSData *known in items) {
+                    if ([known isEqualToData:fingerprint]) {
+                        duplicate = YES;
+                        break;
+                    }
+                }
+                if (!duplicate) [items addObject:fingerprint];
+            }
+        }
+        fingerprints = [items copy];
+    });
+    return fingerprints;
+}
+
+static BOOL WQMAppIconLooksLikeKnownPlaceholder(UIImage *image)
+{
+    if (!image) return NO;
+    for (NSData *fingerprint in WQMAppIconPlaceholderFingerprints()) {
+        if (WQMAppIconFingerprintLooksLikePlaceholder(image, fingerprint)) return YES;
+    }
+    return NO;
+}
+
+#pragma mark - Generic placeholder detection
+
+// iOS 26's iconservicesagent answers disallowed clients with the same gray
+// placeholder bitmap for every third-party app.  That bitmap passes the usual
+// "looks usable" heuristics, so it is detected by identity instead: a mostly
+// gray image whose 16x16 digest collides with another bundle identifier (or
+// with the system's own placeholder probe) is not an app icon.
+
+static NSString *WQMAppIconDigestOfImage(UIImage *image)
+{
+    CGImageRef cgImage = image.CGImage;
+    if (!cgImage) return nil;
+    enum { side = 16 };
+    uint8_t pixels[side * side * 4] = {0};
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels, side, side, 8, side * 4,
+                                                  colorSpace,
+                                                  (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(colorSpace);
+    if (!context) return nil;
+    CGContextDrawImage(context, CGRectMake(0, 0, side, side), cgImage);
+    CGContextRelease(context);
+    uint64_t hash = 1469598103934665603ULL;
+    for (NSUInteger index = 0; index < sizeof(pixels); index++) {
+        hash ^= (uint64_t)pixels[index];
+        hash *= 1099511628211ULL;
+    }
+    return [NSString stringWithFormat:@"%016llx", (unsigned long long)hash];
+}
+
+static BOOL WQMAppIconImageIsMostlyGray(UIImage *image)
+{
+    CGImageRef cgImage = image.CGImage;
+    if (!cgImage) return NO;
+    enum { side = 16 };
+    uint8_t pixels[side * side * 4] = {0};
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels, side, side, 8, side * 4,
+                                                  colorSpace,
+                                                  (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(colorSpace);
+    if (!context) return NO;
+    CGContextDrawImage(context, CGRectMake(0, 0, side, side), cgImage);
+    CGContextRelease(context);
+    NSUInteger colorful = 0;
+    for (NSUInteger index = 0; index < side * side; index++) {
+        const uint8_t *rgba = pixels + index * 4;
+        NSUInteger maximum = MAX(rgba[0], MAX(rgba[1], rgba[2]));
+        NSUInteger minimum = MIN(rgba[0], MIN(rgba[1], rgba[2]));
+        if (maximum - minimum > 16) colorful++;
+    }
+    return colorful <= (side * side) / 64;
+}
+
+static NSMutableSet<NSString *> *WQMAppIconGenericPlaceholderDigests(void)
+{
+    static NSMutableSet *digests;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSArray *stored = [NSUserDefaults.standardUserDefaults
+                           arrayForKey:@"WQMAppIconGenericPlaceholderDigests"];
+        digests = [NSMutableSet setWithArray:stored ?: @[]];
+    });
+    return digests;
+}
+
+static void WQMAppIconPersistGenericPlaceholderDigests(void)
+{
+    NSArray<NSString *> *items = WQMAppIconGenericPlaceholderDigests().allObjects;
+    if (items.count > 16) items = [items subarrayWithRange:NSMakeRange(0, 16)];
+    [NSUserDefaults.standardUserDefaults setObject:items
+                                           forKey:@"WQMAppIconGenericPlaceholderDigests"];
+}
+
+static NSMutableDictionary<NSString *, NSMutableSet<NSString *> *> *WQMAppIconDigestOwners(void)
+{
+    static NSMutableDictionary *owners;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ owners = [NSMutableDictionary new]; });
+    return owners;
+}
+
+static NSString *WQMAppIconSystemPlaceholderDigest(void)
+{
+    static NSString *digest;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        UIImage *probe = WQMIconServicesIcon(@"com.mumu.wqmanager.placeholder-probe");
+        if (probe) digest = WQMAppIconDigestOfImage(probe);
+    });
+    return digest;
+}
+
+static BOOL WQMAppIconIsKnownGenericPlaceholderImage(UIImage *image)
+{
+    NSString *digest = WQMAppIconDigestOfImage(image);
+    if (!digest) return NO;
+    // The same lock as the writer below: the set and the owners table change together.
+    @synchronized (WQMAppIconDigestOwners()) {
+        if ([WQMAppIconGenericPlaceholderDigests() containsObject:digest]) return YES;
+    }
+    NSString *systemDigest = WQMAppIconSystemPlaceholderDigest();
+    return systemDigest != nil && [systemDigest isEqualToString:digest] &&
+           WQMAppIconImageIsMostlyGray(image);
+}
+
+static BOOL WQMAppIconIsGenericPlaceholder(UIImage *image,
+                                           NSString *bundleIdentifier,
+                                           NSString **digestOut,
+                                           NSArray<NSString *> **conflictsOut)
+{
+    NSString *digest = WQMAppIconDigestOfImage(image);
+    if (!digest || !WQMAppIconImageIsMostlyGray(image)) return NO;
+    NSString *systemDigest = WQMAppIconSystemPlaceholderDigest();
+    BOOL matchesSystem = systemDigest != nil && [systemDigest isEqualToString:digest];
+    NSMutableArray<NSString *> *conflicts = [NSMutableArray array];
+    BOOL known = matchesSystem;
+    @synchronized (WQMAppIconDigestOwners()) {
+        if ([WQMAppIconGenericPlaceholderDigests() containsObject:digest]) {
+            known = YES;
+        } else {
+            NSMutableSet *owners = WQMAppIconDigestOwners()[digest];
+            if (!owners) {
+                owners = [NSMutableSet set];
+                WQMAppIconDigestOwners()[digest] = owners;
+            }
+            for (NSString *other in owners) {
+                if (![other isEqualToString:bundleIdentifier]) [conflicts addObject:other];
+            }
+            if (conflicts.count) {
+                [WQMAppIconGenericPlaceholderDigests() addObject:digest];
+                WQMAppIconPersistGenericPlaceholderDigests();
+            }
+            [owners addObject:bundleIdentifier];
+        }
+    }
+    if (!known && !conflicts.count) return NO;
+    if (digestOut) *digestOut = digest;
+    if (conflictsOut) *conflictsOut = conflicts;
+    return YES;
+}
+
+static void WQMAppIconForgetCachedIcon(NSString *bundleIdentifier)
+{
+    if (!bundleIdentifier.length) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [WQMAppIconMemoryCache() removeObjectForKey:bundleIdentifier];
+        NSURL *url = WQMAppIconDiskURL(bundleIdentifier);
+        if (url) [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+        [NSNotificationCenter.defaultCenter
+            postNotificationName:WQMAppIconDidResolveNotification
+                          object:nil
+                        userInfo:@{WQMAppIconBundleIdentifierKey: bundleIdentifier}];
+    });
+}
+
+static UIImage *WQMRealSystemIcon(NSString *bundleIdentifier)
+{
+#if DEBUG
+    if (WQMAppIconDebugSourceDisabled(@"WQM_UI_DISABLE_DIRECT_ICON")) return nil;
+#endif
+    for (NSNumber *format in @[@10, @8, @2, @0, @1]) {
+        UIImage *image = WQMSystemIconForFormat(bundleIdentifier, format.intValue);
+        if (WQMAppIconLooksUsable(image) &&
+            !WQMAppIconLooksLikeKnownPlaceholder(image)) {
+            return image;
+        }
+    }
+    return nil;
+}
+
+typedef CFTypeRef (*WQMSPCopyIconValueFn)(CFStringRef displayIdentifier);
+
+static WQMSPCopyIconValueFn WQMSPIconDataFunction(void)
+{
+    static WQMSPCopyIconValueFn function;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        void *handle = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",
+                              RTLD_LAZY | RTLD_LOCAL);
+        if (handle) function = (WQMSPCopyIconValueFn)dlsym(handle,
+            "SBSCopyIconImagePNGDataForDisplayIdentifier");
+    });
+    return function;
+}
+
+static WQMSPCopyIconValueFn WQMSPIconPathFunction(void)
+{
+    static WQMSPCopyIconValueFn function;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        void *handle = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",
+                              RTLD_LAZY | RTLD_LOCAL);
+        if (handle) function = (WQMSPCopyIconValueFn)dlsym(handle,
+            "SBSCopyIconImagePathForDisplayIdentifier");
+    });
+    return function;
+}
+
+static WQMSPCopyIconValueFn WQMSPBundlePathFunction(void)
+{
+    static WQMSPCopyIconValueFn function;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        void *handle = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",
+                              RTLD_LAZY | RTLD_LOCAL);
+        if (handle) function = (WQMSPCopyIconValueFn)dlsym(handle,
+            "SBSCopyBundlePathForDisplayIdentifier");
+    });
+    return function;
+}
+
+static id WQMApplicationProxyForIdentifier(NSString *bundleIdentifier)
+{
+    if (!bundleIdentifier.length) return nil;
+    static Class proxyClass;
+    static Class workspaceClass;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dlopen("/System/Library/Frameworks/CoreServices.framework/CoreServices",
+               RTLD_LAZY | RTLD_LOCAL);
+        dlopen("/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices",
+               RTLD_LAZY | RTLD_LOCAL);
+        proxyClass = NSClassFromString(@"LSApplicationProxy");
+        workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
+    });
+    id proxy = nil;
+    @try {
+        if ([proxyClass respondsToSelector:NSSelectorFromString(@"applicationProxyForIdentifier:")]) {
+            proxy = ((id (*)(id, SEL, id))objc_msgSend)(
+                proxyClass,
+                NSSelectorFromString(@"applicationProxyForIdentifier:"),
+                bundleIdentifier);
+        }
+        if (!proxy) {
+            id workspace = [workspaceClass respondsToSelector:NSSelectorFromString(@"defaultWorkspace")]
+                ? ((id (*)(id, SEL))objc_msgSend)(workspaceClass,
+                                                  NSSelectorFromString(@"defaultWorkspace"))
+                : nil;
+            if ([workspace respondsToSelector:NSSelectorFromString(@"applicationProxyForIdentifier:")]) {
+                proxy = ((id (*)(id, SEL, id))objc_msgSend)(
+                    workspace,
+                    NSSelectorFromString(@"applicationProxyForIdentifier:"),
+                    bundleIdentifier);
+            }
+        }
+    } @catch (NSException *__unused exception) {
+        return nil;
+    }
+#if DEBUG
+    if (WQMAppIconDebugLoggingEnabled()) {
+        NSLog(@"WQM icon proxy %@ -> %@", bundleIdentifier, proxy);
+    }
+#endif
+    return proxy;
+}
+
+static NSString *WQMApplicationProxyBundlePathWithProxy(id proxy)
+{
+    if (!proxy) return nil;
+    @try {
+        NSURL *bundleURL = [proxy respondsToSelector:@selector(valueForKey:)]
+            ? [proxy valueForKey:@"bundleURL"] : nil;
+        return [bundleURL isKindOfClass:NSURL.class] ? bundleURL.path : nil;
+    } @catch (NSException *__unused exception) {
+        return nil;
+    }
+}
+
+/// Which build of the app is installed now; nil when it is not installed (or cannot be told).
+static NSString *WQMAppIconStamp(NSString *bundleIdentifier)
+{
+    id proxy = WQMApplicationProxyForIdentifier(bundleIdentifier);
+    NSString *folder = WQMApplicationProxyBundlePathWithProxy(proxy).stringByDeletingLastPathComponent.lastPathComponent;
+    if (!folder.length) return nil;
+    NSString *(^value)(NSString *) = ^NSString *(NSString *key) {
+        @try {
+            id text = [proxy valueForKey:key];
+            return [text isKindOfClass:NSString.class] ? text : @"";
+        } @catch (NSException *__unused exception) {
+            return @"";
+        }
+    };
+    return [NSString stringWithFormat:@"%@|%@|%@", value(@"shortVersionString"), value(@"bundleVersion"), folder];
+}
+
+static NSString *WQMApplicationProxyBundlePath(NSString *bundleIdentifier)
+{
+    return WQMApplicationProxyBundlePathWithProxy(
+        WQMApplicationProxyForIdentifier(bundleIdentifier));
+}
+
+static BOOL WQMApplicationProxyIsSystemApp(id proxy)
+{
+    if (!proxy) return NO;
+    for (NSString *selectorName in @[@"isSystemApplication", @"systemApplication"]) {
+        SEL selector = NSSelectorFromString(selectorName);
+        if (![proxy respondsToSelector:selector]) continue;
+        @try {
+            return ((BOOL (*)(id, SEL))objc_msgSend)(proxy, selector);
+        } @catch (NSException *__unused exception) {
+            return NO;
+        }
+    }
+    return NO;
+}
+
+static BOOL WQMAppBundleIsThirdParty(id proxy, NSString *bundlePath)
+{
+    if (proxy) return !WQMApplicationProxyIsSystemApp(proxy);
+    if (!bundlePath.length) return NO;
+    return [bundlePath hasPrefix:@"/private/var/containers/Bundle/Application/"] ||
+        [bundlePath hasPrefix:@"/var/containers/Bundle/Application/"];
+}
+
+static id WQMApplicationProxyIconData(id proxy, NSString *selectorName,
+                                      int variant, BOOL withOptions)
+{
+    if (!proxy) return nil;
+    SEL selector = NSSelectorFromString(selectorName);
+    if (![proxy respondsToSelector:selector]) return nil;
+    @try {
+        NSMethodSignature *signature = [proxy methodSignatureForSelector:selector];
+        NSUInteger expectedArguments = withOptions ? 4 : 3;
+        if (!signature || signature.numberOfArguments < expectedArguments ||
+            signature.methodReturnType[0] != '@') {
+            return nil;
+        }
+        NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
+        invocation.target = proxy;
+        invocation.selector = selector;
+        [invocation setArgument:&variant atIndex:2];
+        if (withOptions) {
+            unsigned long long options = 0;
+            [invocation setArgument:&options atIndex:3];
+        }
+        [invocation invoke];
+        __unsafe_unretained id result = nil;
+        [invocation getReturnValue:&result];
+        id strongResult = result;
+        return strongResult;
+    } @catch (NSException *__unused exception) {
+        return nil;
+    }
+}
+
+static NSString *WQMCoreUIPlatformIOS(void)
+{
+    static NSString *platform;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        void *handle = dlopen("/System/Library/PrivateFrameworks/CoreUI.framework/CoreUI",
+                              RTLD_LAZY | RTLD_LOCAL);
+        void *symbol = handle ? dlsym(handle, "kCUIPlatformiOS") : NULL;
+        if (symbol) {
+            void *value = *(void **)symbol;
+            if (value) platform = (__bridge NSString *)value;
+        }
+        if (!platform.length) platform = @"ios";
+    });
+    return platform;
+}
+
+static UIImage *WQMLayeredIconImageFromData(NSData *data)
+{
+    if (data.length < 16) return nil;
+    NSData *magic = [NSData dataWithBytes:"BOMStore" length:8];
+    NSRange magicRange = [data rangeOfData:magic
+                                  options:0
+                                    range:NSMakeRange(0, data.length)];
+    if (magicRange.location == NSNotFound ||
+        magicRange.location + magicRange.length >= data.length) {
+        return nil;
+    }
+
+    static Class catalogClass;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dlopen("/System/Library/PrivateFrameworks/CoreUI.framework/CoreUI",
+               RTLD_LAZY | RTLD_LOCAL);
+        catalogClass = NSClassFromString(@"CUICatalog");
+    });
+    if (!catalogClass) return nil;
+
+    @try {
+        NSError *error = nil;
+        id catalog = ((id (*)(id, SEL, const void *, NSUInteger, NSError **))objc_msgSend)(
+            ((id (*)(id, SEL))objc_msgSend)(catalogClass, @selector(alloc)),
+            NSSelectorFromString(@"initWithBytes:length:error:"),
+            (const uint8_t *)data.bytes + magicRange.location,
+            data.length - magicRange.location,
+            &error);
+        if (!catalog) return nil;
+
+        id stack = ((id (*)(id, SEL))objc_msgSend)(
+            catalog, NSSelectorFromString(@"defaultIconLayerStack"));
+        SEL imageSelector = NSSelectorFromString(
+            @"_IS_imageWithSize:scale:platform:appearance:appearanceVariant:tintColor:isLegacy:background:");
+        if (!stack || ![stack respondsToSelector:imageSelector]) return nil;
+
+        NSMethodSignature *signature = [stack methodSignatureForSelector:imageSelector];
+        if (!signature || signature.numberOfArguments < 10 ||
+            signature.methodReturnType[0] != '@') {
+            return nil;
+        }
+        NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
+        invocation.target = stack;
+        invocation.selector = imageSelector;
+        double desiredSize[2] = { 80, 80 };
+        long long scale = (long long)llround(WQMAppIconRenderScale);
+        unsigned long long platform = (unsigned long long)(uintptr_t)
+            (__bridge void *)WQMCoreUIPlatformIOS();
+        long long appearance = 0;
+        long long appearanceVariant = 0;
+        id tintColor = nil;
+        BOOL legacy = NO;
+        unsigned long long background = 0;
+        [invocation setArgument:&desiredSize atIndex:2];
+        [invocation setArgument:&scale atIndex:3];
+        [invocation setArgument:&platform atIndex:4];
+        [invocation setArgument:&appearance atIndex:5];
+        [invocation setArgument:&appearanceVariant atIndex:6];
+        [invocation setArgument:&tintColor atIndex:7];
+        [invocation setArgument:&legacy atIndex:8];
+        [invocation setArgument:&background atIndex:9];
+        [invocation invoke];
+
+        __unsafe_unretained id rendered = nil;
+        [invocation getReturnValue:&rendered];
+        id strongRendered = rendered;
+        if (![strongRendered respondsToSelector:@selector(CGImage)]) return nil;
+        CGImageRef imageRef = ((CGImageRef (*)(id, SEL))objc_msgSend)(
+            strongRendered, @selector(CGImage));
+        return imageRef
+            ? [UIImage imageWithCGImage:imageRef
+                                  scale:WQMAppIconRenderScale
+                            orientation:UIImageOrientationUp]
+            : nil;
+    } @catch (NSException *__unused exception) {
+        return nil;
+    }
+}
+
+static UIImage *WQMApplicationProxyIconImage(id proxy, NSString *selectorName,
+                                             int format, BOOL withScale)
+{
+    if (!proxy) return nil;
+    SEL selector = NSSelectorFromString(selectorName);
+    if (![proxy respondsToSelector:selector]) return nil;
+    @try {
+        NSMethodSignature *signature = [proxy methodSignatureForSelector:selector];
+        NSUInteger expectedArguments = withScale ? 4 : 3;
+        if (!signature || signature.numberOfArguments < expectedArguments ||
+            signature.methodReturnType[0] != '@') {
+            return nil;
+        }
+        NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
+        invocation.target = proxy;
+        invocation.selector = selector;
+        [invocation setArgument:&format atIndex:2];
+        if (withScale) {
+            CGFloat scale = WQMAppIconRenderScale;
+            [invocation setArgument:&scale atIndex:3];
+        }
+        [invocation invoke];
+        __unsafe_unretained id result = nil;
+        [invocation getReturnValue:&result];
+        id strongResult = result;
+        return [strongResult isKindOfClass:UIImage.class] ? strongResult : nil;
+    } @catch (NSException *__unused exception) {
+        return nil;
+    }
+}
+
+/// The system's own rendering of the icon, from the bitmap at the start of the
+/// proxy's icon data, largest variant first. For Apple's Liquid Glass icons this
+/// is the finished icon (glyph and glass), which redrawing the layer stack by
+/// hand does not reproduce. Only a square bitmap of at least 256 px is taken:
+/// for apps the system will not show us (sideloaded, delisted), the same calls
+/// answer with a page-shaped 247×320 placeholder or small ones, and those must
+/// not replace the letter tile.
+static UIImage *WQMApplicationProxyRenderedIcon(id proxy)
+{
+    if (!proxy) return nil;
+    NSArray<NSString *> *selectors = @[
+        @"iconDataForVariant:withOptions:",
+        @"primaryIconDataForVariant:withOptions:",
+        @"iconDataForVariant:",
+        @"primaryIconDataForVariant:",
+    ];
+    for (NSNumber *variant in @[@8, @0, @2, @10]) {
+        for (NSString *selectorName in selectors) {
+            BOOL withOptions = [selectorName containsString:@"withOptions:"];
+            id value = WQMApplicationProxyIconData(proxy, selectorName, variant.intValue, withOptions);
+            NSData *data = [value isKindOfClass:NSData.class] ? value : nil;
+            if (!data.length) continue;
+            CGImageRef rendered = WQMCreateRenderedIconImage(data);
+            if (!rendered) continue;
+            size_t width = CGImageGetWidth(rendered), height = CGImageGetHeight(rendered);
+            UIImage *image = width == height && width >= 256 ? [UIImage imageWithCGImage:rendered] : nil;
+            CGImageRelease(rendered);
+            if (WQMAppIconLooksUsable(image) && !WQMAppIconLooksLikeKnownPlaceholder(image)) return image;
+        }
+    }
+    return nil;
+}
+
+static UIImage *WQMApplicationProxyIcon(id proxy)
+{
+#if DEBUG
+    if (WQMAppIconDebugSourceDisabled(@"WQM_UI_DISABLE_PROXY_ICON")) return nil;
+#endif
+    if (!proxy) return nil;
+    UIImage *rendered = WQMApplicationProxyRenderedIcon(proxy);
+    if (rendered) return rendered;
+    NSArray<NSString *> *dataSelectors = @[
+        @"primaryIconDataForVariant:withOptions:",
+        @"iconDataForVariant:withOptions:",
+        @"primaryIconDataForVariant:",
+        @"iconDataForVariant:",
+    ];
+    for (NSNumber *variant in @[@10, @2, @0, @1, @8]) {
+        for (NSString *selectorName in dataSelectors) {
+            BOOL withOptions = [selectorName containsString:@"withOptions:"];
+            id value = WQMApplicationProxyIconData(proxy, selectorName, variant.intValue, withOptions);
+            NSData *data = [value isKindOfClass:NSData.class] ? value : nil;
+            UIImage *image = data.length
+                ? [UIImage imageWithData:data]
+                : nil;
+            BOOL usable = WQMAppIconLooksUsable(image);
+            BOOL placeholder = usable && WQMAppIconLooksLikeKnownPlaceholder(image);
+#if DEBUG
+            if (WQMAppIconDebugLoggingEnabled()) {
+                NSLog(@"WQM icon proxy selector %@ variant %@ data %lu usable %d placeholder %d",
+                      selectorName, variant, (unsigned long)data.length, usable, placeholder);
+            }
+#endif
+            if (usable && !placeholder) {
+                return image;
+            }
+        }
+    }
+
+    SEL allSizesSelector = NSSelectorFromString(@"iconsOfAllSizes");
+    if ([proxy respondsToSelector:allSizesSelector]) {
+        @try {
+            id icons = ((id (*)(id, SEL))objc_msgSend)(proxy, allSizesSelector);
+            NSArray *values = [icons isKindOfClass:NSDictionary.class]
+                ? [(NSDictionary *)icons allValues] : nil;
+            values = [values sortedArrayUsingComparator:^NSComparisonResult(id left, id right) {
+                NSUInteger leftLength = [left isKindOfClass:NSData.class]
+                    ? [(NSData *)left length] : 0;
+                NSUInteger rightLength = [right isKindOfClass:NSData.class]
+                    ? [(NSData *)right length] : 0;
+                return leftLength > rightLength ? NSOrderedAscending
+                    : (leftLength < rightLength ? NSOrderedDescending : NSOrderedSame);
+            }];
+            for (id value in values) {
+                NSData *data = [value isKindOfClass:NSData.class] ? value : nil;
+                UIImage *image = data.length
+                    ? [UIImage imageWithData:data]
+                    : nil;
+                if (WQMAppIconLooksUsable(image) &&
+                    !WQMAppIconLooksLikeKnownPlaceholder(image)) {
+                    return image;
+                }
+            }
+        } @catch (NSException *__unused exception) {
+        }
+    }
+
+    for (NSNumber *format in @[@10, @8, @2, @0, @1]) {
+        UIImage *image = WQMApplicationProxyIconImage(
+            proxy, @"applicationIconImageForFormat:scale:", format.intValue, YES);
+        if (WQMAppIconLooksUsable(image) &&
+            !WQMAppIconLooksLikeKnownPlaceholder(image)) {
+            return image;
+        }
+        image = WQMApplicationProxyIconImage(
+            proxy, @"applicationIconImageForFormat:", format.intValue, NO);
+        if (WQMAppIconLooksUsable(image) &&
+            !WQMAppIconLooksLikeKnownPlaceholder(image)) {
+            return image;
+        }
+    }
+    return nil;
+}
+
+static NSString *WQMAppBundlePath(NSString *bundleIdentifier)
+{
+    NSString *path = WQMApplicationProxyBundlePath(bundleIdentifier);
+    if (!path.length) path = wq_bundle_path_for_id(bundleIdentifier);
+    if (path.length) return path;
+    WQMSPCopyIconValueFn function = WQMSPBundlePathFunction();
+    if (!function) return nil;
+    NSString *springBoardPath =
+        (__bridge_transfer NSString *)function((__bridge CFStringRef)bundleIdentifier);
+    return [springBoardPath isKindOfClass:NSString.class] ? springBoardPath : nil;
+}
+
+static UIImage *WQMSpringBoardIcon(NSString *bundleIdentifier)
+{
+#if DEBUG
+    if (WQMAppIconDebugSourceDisabled(@"WQM_UI_DISABLE_SPRINGBOARD_ICON")) return nil;
+#endif
+    if (!bundleIdentifier.length) return nil;
+    CFStringRef identifier = (__bridge CFStringRef)bundleIdentifier;
+    WQMSPCopyIconValueFn dataFunction = WQMSPIconDataFunction();
+    if (dataFunction) {
+        NSData *data = (__bridge_transfer NSData *)dataFunction(identifier);
+        UIImage *image = [data isKindOfClass:NSData.class] ? [UIImage imageWithData:data] : nil;
+        if (WQMAppIconLooksUsable(image)) return image;
+    }
+    WQMSPCopyIconValueFn pathFunction = WQMSPIconPathFunction();
+    if (pathFunction) {
+        NSString *path = (__bridge_transfer NSString *)pathFunction(identifier);
+        UIImage *image = [path isKindOfClass:NSString.class]
+            ? [UIImage imageWithContentsOfFile:path] : nil;
+        if (WQMAppIconLooksUsable(image)) return image;
+    }
+    return nil;
+}
+
+static UIImage *WQMIconServicesIcon(NSString *bundleIdentifier)
+{
+#if DEBUG
+    if (WQMAppIconDebugSourceDisabled(@"WQM_UI_DISABLE_ICONSERVICES_ICON")) return nil;
+#endif
+    if (!bundleIdentifier.length) return nil;
+    static Class bundleIconClass;
+    static Class descriptorClass;
+    static Class requestClass;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dlopen("/System/Library/PrivateFrameworks/IconServices.framework/IconServices",
+               RTLD_LAZY | RTLD_LOCAL);
+        bundleIconClass = NSClassFromString(@"ISBundleIcon");
+        descriptorClass = NSClassFromString(@"ISImageDescriptor");
+        requestClass = NSClassFromString(@"ISGenerationRequest");
+    });
+    NSString *bundlePath = WQMAppBundlePath(bundleIdentifier);
+    if (!bundlePath.length || !bundleIconClass || !descriptorClass || !requestClass) return nil;
+
+    @try {
+        id descriptor = ((id (*)(id, SEL, id))objc_msgSend)(
+            descriptorClass,
+            NSSelectorFromString(@"imageDescriptorNamed:"),
+            @"com.apple.IconServices.ImageDescriptor.HomeScreen");
+        [descriptor setValue:@3.0 forKey:@"scale"];
+        [descriptor setValue:@YES forKey:@"ignoreCache"];
+        id icon = ((id (*)(id, SEL, id))objc_msgSend)(
+            ((id (*)(id, SEL))objc_msgSend)(bundleIconClass, @selector(alloc)),
+            NSSelectorFromString(@"initWithBundleURL:"),
+            [NSURL fileURLWithPath:bundlePath isDirectory:YES]);
+        id request = ((id (*)(id, SEL))objc_msgSend)(requestClass, @selector(new));
+        ((void (*)(id, SEL, id))objc_msgSend)(
+            request, NSSelectorFromString(@"setIcon:"), icon);
+        ((void (*)(id, SEL, id))objc_msgSend)(
+            request, NSSelectorFromString(@"setImageDescriptor:"), descriptor);
+        id generated = ((id (*)(id, SEL, void *))objc_msgSend)(
+            request, NSSelectorFromString(@"generateImageReturningRecordIdentifiers:"), NULL);
+        if ([generated respondsToSelector:@selector(CGImage)]) {
+            CGImageRef cgImage = ((CGImageRef (*)(id, SEL))objc_msgSend)(
+                generated, @selector(CGImage));
+            UIImage *image = cgImage ? [UIImage imageWithCGImage:cgImage] : nil;
+            if (WQMAppIconLooksUsable(image)) return image;
+        }
+    } @catch (NSException *__unused exception) {
+        return nil;
+    }
+    return nil;
+}
+
+static UIImage *WQMCUICatalogIcon(NSString *bundlePath)
+{
+#if DEBUG
+    if (WQMAppIconDebugSourceDisabled(@"WQM_UI_DISABLE_CUICATALOG_ICON")) return nil;
+#endif
+    NSString *catalogPath = [bundlePath stringByAppendingPathComponent:@"Assets.car"];
+    if (![NSFileManager.defaultManager fileExistsAtPath:catalogPath]) return nil;
+    dlopen("/System/Library/PrivateFrameworks/CoreUI.framework/CoreUI",
+           RTLD_LAZY | RTLD_LOCAL);
+    Class catalogClass = NSClassFromString(@"CUICatalog");
+    if (!catalogClass) return nil;
+
+    @try {
+        NSError *error = nil;
+        id catalog = ((id (*)(id, SEL, id, NSError **))objc_msgSend)(
+            ((id (*)(id, SEL))objc_msgSend)(catalogClass, @selector(alloc)),
+            NSSelectorFromString(@"initWithURL:error:"),
+            [NSURL fileURLWithPath:catalogPath],
+            &error);
+        if (!catalog) return nil;
+
+        NSMutableOrderedSet<NSString *> *names = [NSMutableOrderedSet new];
+        NSString *plistPath = [bundlePath stringByAppendingPathComponent:@"Info.plist"];
+        NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:plistPath];
+        for (NSString *key in @[@"CFBundleIcons", @"CFBundleIcons~ipad"]) {
+            NSDictionary *primary = [info[key] isKindOfClass:NSDictionary.class]
+                ? info[key][@"CFBundlePrimaryIcon"] : nil;
+            if (![primary isKindOfClass:NSDictionary.class]) continue;
+            if ([primary[@"CFBundleIconName"] isKindOfClass:NSString.class]) {
+                [names addObject:primary[@"CFBundleIconName"]];
+            }
+            for (id file in [primary[@"CFBundleIconFiles"] isKindOfClass:NSArray.class]
+                     ? [primary[@"CFBundleIconFiles"] reverseObjectEnumerator] : @[]) {
+                if ([file isKindOfClass:NSString.class]) {
+                    [names addObject:[file stringByDeletingPathExtension]];
+                }
+            }
+        }
+        [names addObjectsFromArray:@[@"AppIcon", @"AppIcon60x60", @"AppIcon76x76"]];
+
+        NSArray<NSString *> *allNames = ((id (*)(id, SEL))objc_msgSend)(
+            catalog, NSSelectorFromString(@"allImageNames"));
+        if ([allNames isKindOfClass:NSArray.class]) {
+            NSArray<NSString *> *iconNames = [allNames filteredArrayUsingPredicate:
+                [NSPredicate predicateWithBlock:^BOOL(NSString *name, NSDictionary *__unused bindings) {
+                    return [name localizedCaseInsensitiveContainsString:@"appicon"];
+                }]];
+            [names addObjectsFromArray:iconNames];
+        }
+
+        for (NSString *name in names) {
+            for (NSNumber *scale in @[@3, @2, @1]) {
+                for (NSNumber *idiom in @[@0, @1]) {
+                    id namedImage = ((id (*)(id, SEL, id, CGFloat, NSInteger))objc_msgSend)(
+                        catalog,
+                        NSSelectorFromString(@"imageWithName:scaleFactor:deviceIdiom:"),
+                        name,
+                        scale.doubleValue,
+                        idiom.integerValue);
+                    if (!namedImage) continue;
+                    CGImageRef cgImage = ((CGImageRef (*)(id, SEL))objc_msgSend)(
+                        namedImage, NSSelectorFromString(@"image"));
+                    UIImage *image = cgImage ? [UIImage imageWithCGImage:cgImage] : nil;
+                    if (WQMAppIconLooksUsable(image)) return image;
+                    cgImage = ((CGImageRef (*)(id, SEL))objc_msgSend)(
+                        namedImage, NSSelectorFromString(@"croppedImage"));
+                    image = cgImage ? [UIImage imageWithCGImage:cgImage] : nil;
+                    if (WQMAppIconLooksUsable(image)) return image;
+                }
+            }
+        }
+    } @catch (NSException *__unused exception) {
+        return nil;
+    }
+    return nil;
+}
+
+static UIImage *WQMBundleIcon(NSString *bundleIdentifier)
+{
+#if DEBUG
+    if (WQMAppIconDebugSourceDisabled(@"WQM_UI_DISABLE_BUNDLE_ICON")) return nil;
+#endif
+    NSString *bundlePath = WQMAppBundlePath(bundleIdentifier);
+    if (!bundlePath.length) return nil;
+
+    NSString *plistPath = [bundlePath stringByAppendingPathComponent:@"Info.plist"];
+    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:plistPath];
+    if (![info isKindOfClass:NSDictionary.class] && wq_grant(bundlePath)) {
+        info = [NSDictionary dictionaryWithContentsOfFile:plistPath];
+    }
+    if (![info isKindOfClass:NSDictionary.class]) return nil;
+
+    NSMutableOrderedSet<NSString *> *names = [NSMutableOrderedSet new];
+    for (NSString *key in @[@"CFBundleIcons", @"CFBundleIcons~ipad"]) {
+        NSDictionary *primary = [info[key] isKindOfClass:NSDictionary.class]
+            ? info[key][@"CFBundlePrimaryIcon"] : nil;
+        if (![primary isKindOfClass:NSDictionary.class]) continue;
+        if ([primary[@"CFBundleIconName"] isKindOfClass:NSString.class]) {
+            [names addObject:primary[@"CFBundleIconName"]];
+        }
+        NSArray *iconFiles = [primary[@"CFBundleIconFiles"] isKindOfClass:NSArray.class]
+            ? primary[@"CFBundleIconFiles"] : @[];
+        for (id file in iconFiles.reverseObjectEnumerator) {
+            if ([file isKindOfClass:NSString.class]) [names addObject:file];
+        }
+    }
+    if ([info[@"CFBundleIconFile"] isKindOfClass:NSString.class]) {
+        [names addObject:info[@"CFBundleIconFile"]];
+    }
+    [names addObjectsFromArray:@[@"AppIcon60x60", @"AppIcon"]];
+
+    for (NSString *name in names) {
+        NSString *base = name.stringByDeletingPathExtension;
+        if (!base.length) continue;
+        for (NSString *suffix in @[@"@3x.png", @"@2x.png", @"@2x~ipad.png", @"~ipad.png", @".png"]) {
+            UIImage *image = [UIImage imageWithContentsOfFile:
+                              [bundlePath stringByAppendingPathComponent:
+                               [base stringByAppendingString:suffix]]];
+            if (WQMAppIconLooksUsable(image)) return image;
+        }
+    }
+    return nil;
+}
+
+static UIImage *WQMRoundIcon(UIImage *source)
+{
+    const CGFloat side = 80;
+    UIGraphicsImageRenderer *renderer =
+        [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side)];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *__unused context) {
+        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, side, side)
+                                        cornerRadius:side * 0.225] addClip];
+        [source drawInRect:CGRectMake(0, 0, side, side)];
+    }];
+}
+
+static UIImage *WQMFallbackIcon(NSString *bundleIdentifier, NSString *displayName)
+{
+    NSString *key = [NSString stringWithFormat:@"%@|%@", bundleIdentifier ?: @"", displayName ?: @""];
+    UIImage *cached = [WQMAppIconFallbackCache() objectForKey:key];
+    if (cached) return cached;
+
+    NSString *title = displayName.length ? displayName : bundleIdentifier;
+    NSString *initial = title.length ? [title substringToIndex:1].uppercaseString : @"?";
+    const CGFloat side = 80;
+    UIGraphicsImageRenderer *renderer =
+        [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side)];
+    UIImage *tile = [renderer imageWithActions:^(UIGraphicsImageRendererContext *__unused context) {
+        [[WQMTheme.surfaceColor colorWithAlphaComponent:0.82] setFill];
+        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, side, side)
+                                        cornerRadius:side * 0.225] fill];
+        NSDictionary *attributes = @{
+            NSFontAttributeName: [UIFont systemFontOfSize:32 weight:UIFontWeightSemibold],
+            NSForegroundColorAttributeName: WQMTheme.textSecondaryColor,
+        };
+        CGSize size = [initial sizeWithAttributes:attributes];
+        [initial drawAtPoint:CGPointMake((side - size.width) / 2,
+                                         (side - size.height) / 2)
+              withAttributes:attributes];
+    }];
+    [WQMAppIconFallbackCache() setObject:tile forKey:key];
+    return tile;
+}
+
+static UIImage *WQMResolveIcon(NSString *bundleIdentifier)
+{
+    id proxy = WQMApplicationProxyForIdentifier(bundleIdentifier);
+    NSString *bundlePath = WQMApplicationProxyBundlePathWithProxy(proxy);
+    if (!bundlePath.length) bundlePath = WQMAppBundlePath(bundleIdentifier);
+    if (bundlePath.length) (void)wq_grant(bundlePath);
+    BOOL thirdParty = WQMAppBundleIsThirdParty(proxy, bundlePath);
+    UIImage *raw = WQMApplicationProxyIcon(proxy);
+    if (!raw && !thirdParty) raw = WQMRealSystemIcon(bundleIdentifier);
+    if (!raw) raw = WQMIconServicesIcon(bundleIdentifier);
+    if (!raw) raw = WQMSpringBoardIcon(bundleIdentifier);
+    if (!raw && bundlePath.length) raw = WQMCUICatalogIcon(bundlePath);
+    if (!raw) raw = WQMBundleIcon(bundleIdentifier);
+    NSArray<NSString *> *parts = [bundleIdentifier componentsSeparatedByString:@"."];
+    for (NSInteger count = (NSInteger)parts.count - 1; !raw && count >= 3; count--) {
+        NSString *parent = [[parts subarrayWithRange:NSMakeRange(0, (NSUInteger)count)]
+                            componentsJoinedByString:@"."];
+        id parentProxy = WQMApplicationProxyForIdentifier(parent);
+        NSString *parentPath = WQMApplicationProxyBundlePathWithProxy(parentProxy);
+        if (!parentPath.length) parentPath = WQMAppBundlePath(parent);
+        if (parentPath.length) (void)wq_grant(parentPath);
+        BOOL parentThirdParty = WQMAppBundleIsThirdParty(parentProxy, parentPath);
+        raw = WQMApplicationProxyIcon(parentProxy);
+        if (!raw && !parentThirdParty) raw = WQMRealSystemIcon(parent);
+        if (!raw) raw = WQMIconServicesIcon(parent);
+        if (!raw) raw = WQMSpringBoardIcon(parent);
+        if (!raw && parentPath.length) raw = WQMCUICatalogIcon(parentPath);
+        if (!raw) raw = WQMBundleIcon(parent);
+    }
+    NSString *placeholderDigest = nil;
+    NSArray<NSString *> *placeholderConflicts = nil;
+    if (WQMAppIconIsGenericPlaceholder(raw, bundleIdentifier,
+                                       &placeholderDigest, &placeholderConflicts)) {
+        for (NSString *other in placeholderConflicts) WQMAppIconForgetCachedIcon(other);
+        WQMAppIconForgetCachedIcon(bundleIdentifier);
+        raw = nil;
+    }
+    return raw ? WQMRoundIcon(raw) : nil;
+}
+
+#pragma mark - Remote icons
+
+// When the local icon services are blocked (unjailbroken devices without the
+// iconservices entitlement), fall back to remote artwork: first the icon
+// subscription sources the user added in Settings (AltStore/SideStore source
+// JSON, matched by bundle identifier, in list order), then the public App
+// Store artwork lookup.
+
+static BOOL WQMAppIconRemoteEnabled(void)
+{
+    NSString *environment = NSProcessInfo.processInfo.environment[@"WQM_ICON_REMOTE"];
+    if (environment.length && !environment.boolValue) return NO;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if ([defaults objectForKey:@"WQMAppIconRemoteEnabled"]) {
+        return [defaults boolForKey:@"WQMAppIconRemoteEnabled"];
+    }
+    return YES;
+}
+
+/// Remote lookups in flight, bundle identifier -> the matching generation
+/// they started in. Refreshing the sources (or changing them) bumps the
+/// generation and clears this, so a lookup that started against the old
+/// sources cannot record a miss that would block the fresh ones, and the
+/// lists re-asking after the refresh start a new lookup instead of waiting
+/// on the stale one.
+static NSMutableDictionary<NSString *, NSNumber *> *WQMAppIconRemotePending(void)
+{
+    static NSMutableDictionary *pending;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ pending = [NSMutableDictionary new]; });
+    return pending;
+}
+
+static NSUInteger WQMAppIconRemoteGeneration;
+
+static NSUInteger WQMAppIconCurrentRemoteGeneration(void)
+{
+    @synchronized (WQMAppIconRemotePending()) { return WQMAppIconRemoteGeneration; }
+}
+
+static BOOL WQMAppIconRemoteGenerationIsCurrent(NSUInteger generation)
+{
+    return WQMAppIconCurrentRemoteGeneration() == generation;
+}
+
+static NSMutableSet<NSString *> *WQMAppIconFallbackIdentifiers(void)
+{
+    static NSMutableSet *identifiers;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ identifiers = [NSMutableSet new]; });
+    return identifiers;
+}
+
+// -v3: prefix matching (matchPrefix) arrived after some apps were already
+// remembered as misses; those records must not block the new match.
+static NSMutableDictionary<NSString *, NSNumber *> *WQMAppIconRemoteMisses(void)
+{
+    static NSMutableDictionary *misses;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSDictionary *stored = [NSUserDefaults.standardUserDefaults
+                                dictionaryForKey:@"WQMAppIconRemoteMisses-v3"];
+        misses = [NSMutableDictionary dictionaryWithDictionary:stored ?: @{}];
+    });
+    return misses;
+}
+
+static void WQMAppIconPersistRemoteMisses(void)
+{
+    NSDictionary *snapshot;
+    @synchronized (WQMAppIconRemoteMisses()) {
+        snapshot = [WQMAppIconRemoteMisses() copy];
+    }
+    [NSUserDefaults.standardUserDefaults setObject:snapshot
+                                           forKey:@"WQMAppIconRemoteMisses-v3"];
+}
+
+static BOOL WQMAppIconRemoteRecentlyMissed(NSString *bundleIdentifier)
+{
+    NSNumber *timestamp;
+    @synchronized (WQMAppIconRemoteMisses()) {
+        timestamp = WQMAppIconRemoteMisses()[bundleIdentifier];
+    }
+    if (timestamp == nil) return NO;
+    return [NSDate date].timeIntervalSince1970 - timestamp.doubleValue < 24 * 60 * 60;
+}
+
+static void WQMAppIconRecordRemoteMiss(NSString *bundleIdentifier)
+{
+    @synchronized (WQMAppIconRemoteMisses()) {
+        WQMAppIconRemoteMisses()[bundleIdentifier] =
+            @([NSDate date].timeIntervalSince1970);
+    }
+    WQMAppIconPersistRemoteMisses();
+}
+
+static void WQMAppIconClearRemoteMiss(NSString *bundleIdentifier)
+{
+    @synchronized (WQMAppIconRemoteMisses()) {
+        [WQMAppIconRemoteMisses() removeObjectForKey:bundleIdentifier];
+    }
+    WQMAppIconPersistRemoteMisses();
+}
+
+/// When each app's remote lookup last started, this launch only. A transient
+/// failure (a source or icon download timing out, a 404) is not a final
+/// miss: the letter tile may be retried once this interval has passed, but
+/// scrolling a list must not restart the same lookup over and over.
+static NSMutableDictionary<NSString *, NSNumber *> *WQMAppIconRemoteAttempts(void)
+{
+    static NSMutableDictionary *attempts;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ attempts = [NSMutableDictionary new]; });
+    return attempts;
+}
+
+static const NSTimeInterval WQMAppIconRemoteRetryInterval = 60;
+
+static BOOL WQMAppIconRemoteRetryDue(NSString *bundleIdentifier)
+{
+    NSNumber *attempt;
+    @synchronized (WQMAppIconRemoteAttempts()) {
+        attempt = WQMAppIconRemoteAttempts()[bundleIdentifier];
+    }
+    if (!attempt) return YES;
+    return [NSDate date].timeIntervalSince1970 - attempt.doubleValue >=
+        WQMAppIconRemoteRetryInterval;
+}
+
+static NSURLSession *WQMAppIconRemoteSession(void)
+{
+    static NSURLSession *session;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSURLSessionConfiguration *configuration =
+            [NSURLSessionConfiguration ephemeralSessionConfiguration];
+        // A source JSON can be large and GitHub raw can be slow: 10s made
+        // every icon-less app time out on the same file. One download now
+        // serves them all, and it gets time to finish.
+        configuration.timeoutIntervalForRequest = 30;
+        configuration.timeoutIntervalForResource = 60;
+        // A refreshed source must be the source as it is now, not a cached
+        // copy of how it was when this launch first read it.
+        configuration.URLCache = nil;
+        configuration.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+        configuration.HTTPAdditionalHeaders = @{@"User-Agent": @"WQManager/0.1"};
+        session = [NSURLSession sessionWithConfiguration:configuration];
+    });
+    return session;
+}
+
+static BOOL WQMAppIconApplyRemoteImage(UIImage *image, NSString *bundleIdentifier)
+{
+    if (!WQMAppIconLooksUsable(image) ||
+        WQMAppIconLooksLikeKnownPlaceholder(image) ||
+        WQMAppIconIsKnownGenericPlaceholderImage(image)) return NO;
+    UIImage *rounded = WQMRoundIcon(image);
+    WQMAppIconStoreDiskImage(rounded, bundleIdentifier);
+    @synchronized (WQMAppIconFallbackIdentifiers()) {
+        [WQMAppIconFallbackIdentifiers() removeObject:bundleIdentifier];
+    }
+    [WQMAppIconMemoryCache() setObject:rounded forKey:bundleIdentifier];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter
+            postNotificationName:WQMAppIconDidResolveNotification
+                          object:nil
+                        userInfo:@{WQMAppIconBundleIdentifierKey: bundleIdentifier}];
+    });
+    return YES;
+}
+
+/// Downloads one remote icon. Calls back YES only when a usable image was
+/// applied (and cached); a 404, a timeout or a refused placeholder calls
+/// back NO so the caller can fall through to the next source of icons
+/// instead of settling on the letter tile.
+static void WQMAppIconDownloadRemoteImage(NSString *artwork, NSString *bundleIdentifier,
+                                          NSUInteger generation,
+                                          void (^completion)(BOOL applied))
+{
+    NSURL *url = [NSURL URLWithString:artwork];
+    if (!url) { completion(NO); return; }
+    NSURLSessionDataTask *download =
+        [WQMAppIconRemoteSession() dataTaskWithURL:url
+                                completionHandler:^(NSData *imageData, NSURLResponse *response,
+                                                    NSError *error) {
+        NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class]
+            ? ((NSHTTPURLResponse *)response).statusCode : 0;
+        UIImage *image = (!error && status >= 200 && status < 300 && imageData.length)
+            ? [UIImage imageWithData:imageData] : nil;
+        BOOL applied = image && WQMAppIconRemoteGenerationIsCurrent(generation) &&
+            WQMAppIconApplyRemoteImage(image, bundleIdentifier);
+        if (applied) WQMAppIconClearRemoteMiss(bundleIdentifier);
+        completion(applied);
+    }];
+    [download resume];
+}
+
+
+static NSString *const WQMAppIconSourceURLsKey = @"WQMAppIconSourceURLs";
+
+static NSArray<NSString *> *WQMAppIconSourceURLs(void)
+{
+    NSArray *stored = [NSUserDefaults.standardUserDefaults arrayForKey:WQMAppIconSourceURLsKey];
+    NSMutableArray<NSString *> *urls = [NSMutableArray array];
+    for (id value in stored ?: @[]) {
+        if ([value isKindOfClass:NSString.class] && [value length]) [urls addObject:value];
+    }
+    return urls;
+}
+
+/// Source JSON parsed once per URL per launch: bundleIdentifier -> iconURL.
+static NSMutableDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *
+WQMAppIconSourceMaps(void)
+{
+    static NSMutableDictionary *maps;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ maps = [NSMutableDictionary new]; });
+    return maps;
+}
+
+/// Bumped whenever the sources are refreshed or changed, so a source
+/// download that started before that cannot cache its older map over the
+/// fresh one when it lands.
+static NSUInteger WQMAppIconSourceGeneration;
+
+/// Callers waiting on a source download already in flight, by source URL.
+/// Every icon-less app used to download the same source file at once, so
+/// they all timed out together and none matched; now the first caller
+/// downloads and the rest wait for that one result.
+typedef void (^WQMAppIconSourceCompletion)(NSDictionary<NSString *, NSString *> *map,
+                                           BOOL fetched);
+
+static NSMutableDictionary<NSString *, NSMutableArray<WQMAppIconSourceCompletion> *> *
+WQMAppIconSourceWaiters(void)
+{
+    static NSMutableDictionary *waiters;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ waiters = [NSMutableDictionary new]; });
+    return waiters;
+}
+
+/// Downloads and parses one source, without touching the cached maps.
+/// `fetched` is YES only when the source was actually read and parsed: a
+/// failed fetch is not "this app is not in the source".
+static void WQMAppIconDownloadSourceMap(NSString *sourceURL,
+                                        void (^completion)(NSDictionary<NSString *, NSString *> *map,
+                                                           BOOL fetched))
+{
+    NSURL *url = [NSURL URLWithString:sourceURL];
+    if (!url) { completion(@{}, NO); return; }
+    NSURLSessionDataTask *task =
+        [WQMAppIconRemoteSession() dataTaskWithURL:url
+                                completionHandler:^(NSData *data, NSURLResponse *response,
+                                                    NSError *error) {
+        NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class]
+            ? ((NSHTTPURLResponse *)response).statusCode : 0;
+        id json = (!error && status >= 200 && status < 300 && data.length)
+            ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        NSArray *apps = [json isKindOfClass:NSDictionary.class] ? json[@"apps"] : nil;
+        if (![apps isKindOfClass:NSArray.class]) { completion(@{}, NO); return; }
+        NSMutableDictionary<NSString *, NSString *> *map = [NSMutableDictionary dictionary];
+        for (id item in apps) {
+            if (![item isKindOfClass:NSDictionary.class]) continue;
+            NSString *bundleID = item[@"bundleIdentifier"];
+            NSString *matchName = item[@"matchName"];
+            NSString *matchPrefix = item[@"matchPrefix"];
+            NSString *iconURL = item[@"iconURL"];
+            if (![iconURL isKindOfClass:NSString.class] || !iconURL.length) continue;
+            if ([bundleID isKindOfClass:NSString.class] && bundleID.length &&
+                !map[bundleID]) {
+                map[bundleID] = iconURL;
+            }
+            // An entry may instead match by app name ("matchName"), for an
+            // app whose bundle identifier is not fixed (hotd0g is re-signed
+            // under a random identifier). Only entries that say so match by
+            // name; everything else still matches by bundle identifier.
+            if ([matchName isKindOfClass:NSString.class] && matchName.length) {
+                NSString *key = [@"\x01name:" stringByAppendingString:matchName.lowercaseString];
+                if (!map[key]) map[key] = iconURL;
+            }
+            // An entry may match a bundle-identifier prefix ("matchPrefix"),
+            // for a family whose identifiers carry a variable suffix (web
+            // push bundles). Only entries that say so match by prefix.
+            if ([matchPrefix isKindOfClass:NSString.class] && matchPrefix.length) {
+                NSString *key = [@"\x01prefix:" stringByAppendingString:matchPrefix];
+                if (!map[key]) map[key] = iconURL;
+            }
+        }
+        // A parsed source is cached even when it lists no icons: it was
+        // read, and downloading it again for every app helps no one.
+        completion([map copy], YES);
+    }];
+    [task resume];
+}
+
+/// Fetches (or reuses) one source's map. A failed fetch is not cached, so
+/// it can be retried.
+static void WQMAppIconFetchSourceMap(NSString *sourceURL,
+                                     void (^completion)(NSDictionary<NSString *, NSString *> *map,
+                                                        BOOL fetched))
+{
+    NSUInteger generation;
+    @synchronized (WQMAppIconSourceMaps()) {
+        NSDictionary *cached = WQMAppIconSourceMaps()[sourceURL];
+        if (cached) { completion(cached, YES); return; }
+        NSMutableArray *waiting = WQMAppIconSourceWaiters()[sourceURL];
+        if (waiting) {
+            [waiting addObject:[completion copy]];
+            return;
+        }
+        WQMAppIconSourceWaiters()[sourceURL] = [NSMutableArray arrayWithObject:[completion copy]];
+        generation = WQMAppIconSourceGeneration;
+    }
+    WQMAppIconDownloadSourceMap(sourceURL,
+        ^(NSDictionary<NSString *, NSString *> *map, BOOL fetched) {
+        NSArray *waiting;
+        @synchronized (WQMAppIconSourceMaps()) {
+            // Not if the source was removed, changed or refreshed while
+            // this was downloading: its map is the older one.
+            if (fetched && generation == WQMAppIconSourceGeneration &&
+                [WQMAppIconSourceURLs() containsObject:sourceURL]) {
+                WQMAppIconSourceMaps()[sourceURL] = map;
+            }
+            waiting = [WQMAppIconSourceWaiters()[sourceURL] copy];
+            [WQMAppIconSourceWaiters() removeObjectForKey:sourceURL];
+        }
+        for (WQMAppIconSourceCompletion waiter in waiting) {
+            waiter(map, fetched);
+        }
+    });
+}
+
+/// The sources were replaced (refreshed, added to or removed from): apps
+/// that missed before may match now. Drop remembered misses and retry
+/// attempts, invalidate lookups still running against the old sources, and
+/// drop the in-memory letter tiles (real icons stay) — with the tile
+/// cached, a list had no reason to ask again. Then tell the lists to
+/// re-ask; every icon view hears it and re-requests its own app.
+static void WQMAppIconResetRemoteMatching(void)
+{
+    @synchronized (WQMAppIconRemotePending()) {
+        WQMAppIconRemoteGeneration++;
+        [WQMAppIconRemotePending() removeAllObjects];
+    }
+    @synchronized (WQMAppIconRemoteMisses()) {
+        [WQMAppIconRemoteMisses() removeAllObjects];
+    }
+    WQMAppIconPersistRemoteMisses();
+    @synchronized (WQMAppIconRemoteAttempts()) {
+        [WQMAppIconRemoteAttempts() removeAllObjects];
+    }
+    NSArray<NSString *> *letterTiles;
+    @synchronized (WQMAppIconFallbackIdentifiers()) {
+        letterTiles = [WQMAppIconFallbackIdentifiers() allObjects];
+        [WQMAppIconFallbackIdentifiers() removeAllObjects];
+    }
+    for (NSString *bundleIdentifier in letterTiles) {
+        [WQMAppIconMemoryCache() removeObjectForKey:bundleIdentifier];
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter
+            postNotificationName:WQMAppIconSourcesDidChangeNotification object:nil];
+    });
+}
+
+typedef void (^WQMAppIconRefreshCompletion)(BOOL success);
+
+/// Re-downloads every source, all-or-nothing. Only when every source read
+/// cleanly do the fresh maps replace the old ones and matching reset; any
+/// failure leaves the old maps, misses, letter tiles and real icons
+/// exactly as they were. Concurrent refreshes share the one download.
+static void WQMAppIconRefreshSources(BOOL evictCachedIcons, WQMAppIconRefreshCompletion completion)
+{
+    static BOOL refreshing;
+    static NSMutableArray<WQMAppIconRefreshCompletion> *waiters;
+    NSArray<NSString *> *sources = WQMAppIconSourceURLs();
+    if (!sources.count || !WQMAppIconRemoteEnabled()) {
+        if (completion) {
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
+        }
+        return;
+    }
+    @synchronized (WQMAppIconService.class) {
+        if (refreshing) {
+            if (completion) [waiters addObject:[completion copy]];
+            return;
+        }
+        refreshing = YES;
+        waiters = [NSMutableArray array];
+        if (completion) [waiters addObject:[completion copy]];
+    }
+    NSUInteger generation;
+    @synchronized (WQMAppIconSourceMaps()) {
+        generation = ++WQMAppIconSourceGeneration;
+    }
+    NSMutableDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *fresh =
+        [NSMutableDictionary dictionary];
+    __block NSUInteger remaining = sources.count;
+    __block BOOL allFetched = YES;
+    for (NSString *sourceURL in sources) {
+        WQMAppIconDownloadSourceMap(sourceURL,
+            ^(NSDictionary<NSString *, NSString *> *map, BOOL fetched) {
+            BOOL done = NO;
+            BOOL success = NO;
+            NSArray<WQMAppIconRefreshCompletion> *callbacks = nil;
+            @synchronized (WQMAppIconSourceMaps()) {
+                if (fetched) fresh[sourceURL] = map;
+                else allFetched = NO;
+                if (--remaining > 0) return;
+                done = YES;
+                // The list itself changed under us (a source added or
+                // removed, which already reset matching): do not put
+                // these maps back over that.
+                success = allFetched && generation == WQMAppIconSourceGeneration &&
+                    [sources isEqualToArray:WQMAppIconSourceURLs()];
+                if (success) {
+                    [WQMAppIconSourceMaps() removeAllObjects];
+                    [WQMAppIconSourceMaps() addEntriesFromDictionary:fresh];
+                }
+            }
+            if (!done) return;
+            @synchronized (WQMAppIconService.class) {
+                refreshing = NO;
+                callbacks = [waiters copy];
+                waiters = nil;
+            }
+            if (success) {
+                // Manual refresh: cached icons may be stale (URL changed,
+                // entry removed, same URL new image, old truncated match).
+                if (evictCachedIcons) [WQMAppIconService clearCache];
+                WQMAppIconResetRemoteMatching();
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                for (WQMAppIconRefreshCompletion callback in callbacks) callback(success);
+            });
+        });
+    }
+}
+
+/// Exact bundle identifier only, plus SideStore's variable Team suffix.
+static NSString *WQMAppIconSourceIconURL(NSDictionary<NSString *, NSString *> *map,
+                                         NSString *bundleIdentifier,
+                                         NSString *displayName)
+{
+    NSString *iconURL = map[bundleIdentifier];
+    if (iconURL.length) return iconURL;
+    // Only SideStore's variable Team suffix is stripped, nothing else:
+    // progressive truncation matched other apps' icons.
+    static NSString *const kSideStorePrefix = @"com.SideStore.SideStore.";
+    if ([bundleIdentifier hasPrefix:kSideStorePrefix]) {
+        NSString *suffix = [bundleIdentifier substringFromIndex:kSideStorePrefix.length];
+        if (suffix.length && ![suffix containsString:@"."]) {
+            iconURL = map[@"com.SideStore.SideStore"];
+            if (iconURL.length) return iconURL;
+        }
+    }
+    if (displayName.length) {
+        NSString *key = [@"\x01name:" stringByAppendingString:displayName.lowercaseString];
+        NSString *iconURL = map[key];
+        if (iconURL.length) return iconURL;
+    }
+    for (NSString *key in map) {
+        if ([key hasPrefix:@"\x01prefix:"] &&
+            [bundleIdentifier hasPrefix:[key substringFromIndex:8]]) {
+            return map[key];
+        }
+    }
+    return nil;
+}
+
+/// Walks the user's sources in list order; the first match wins. Calls back
+/// with nil when no source has this app; `definitive` is then YES only when
+/// every source was actually read, so a transient download failure does
+/// not turn into a remembered miss.
+static void WQMAppIconLookupSourceIcon(NSString *bundleIdentifier, NSString *displayName,
+                                       NSUInteger index,
+                                       BOOL allFetched,
+                                       void (^completion)(NSString *iconURL, BOOL definitive))
+{
+    NSArray<NSString *> *sources = WQMAppIconSourceURLs();
+    if (index >= sources.count) { completion(nil, allFetched); return; }
+    WQMAppIconFetchSourceMap(sources[index],
+        ^(NSDictionary<NSString *, NSString *> *map, BOOL fetched) {
+        NSString *iconURL = WQMAppIconSourceIconURL(map, bundleIdentifier, displayName);
+        if (iconURL.length) { completion(iconURL, YES); return; }
+        WQMAppIconLookupSourceIcon(bundleIdentifier, displayName, index + 1,
+                                   allFetched && fetched, completion);
+    });
+}
+
+static void WQMAppIconLookupArtwork(NSString *bundleIdentifier, NSString *country,
+                                    void (^completion)(NSString *artwork, BOOL definitive))
+{
+    NSURLComponents *components =
+        [NSURLComponents componentsWithString:@"https://itunes.apple.com/lookup"];
+    NSMutableArray<NSURLQueryItem *> *items = [NSMutableArray arrayWithObjects:
+        [NSURLQueryItem queryItemWithName:@"bundleId" value:bundleIdentifier],
+        [NSURLQueryItem queryItemWithName:@"limit" value:@"1"], nil];
+    if (country.length) {
+        [items addObject:[NSURLQueryItem queryItemWithName:@"country" value:country]];
+    }
+    components.queryItems = items;
+    NSURLSessionDataTask *lookup =
+        [WQMAppIconRemoteSession() dataTaskWithURL:components.URL
+                                completionHandler:^(NSData *data, NSURLResponse *response,
+                                                    NSError *error) {
+        NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class]
+            ? ((NSHTTPURLResponse *)response).statusCode : 0;
+        BOOL definitive = NO;
+        NSString *artwork = nil;
+        if (data.length) {
+            NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            if ([json isKindOfClass:NSDictionary.class]) {
+                definitive = status == 200;
+                NSArray *results = json[@"results"];
+                if ([results isKindOfClass:NSArray.class] && results.count) {
+                    NSDictionary *item = results.firstObject;
+                    if ([item isKindOfClass:NSDictionary.class]) {
+                        for (NSString *key in @[@"artworkUrl512", @"artworkUrl100", @"artworkUrl60"]) {
+                            NSString *value = item[key];
+                            if ([value isKindOfClass:NSString.class] && value.length) {
+                                artwork = value;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        completion(artwork, definitive);
+    }];
+    [lookup resume];
+}
+
+static void WQMAppIconPostResolved(NSString *bundleIdentifier)
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter
+            postNotificationName:WQMAppIconDidResolveNotification
+                          object:nil
+                        userInfo:@{WQMAppIconBundleIdentifierKey: bundleIdentifier}];
+    });
+}
+
+/// The App Store lookup ended without an image: lists waiting on it settle on the letter tile.
+static void WQMAppIconFinishRemote(NSString *bundleIdentifier, NSUInteger generation)
+{
+    BOOL current = NO;
+    @synchronized (WQMAppIconRemotePending()) {
+        current = generation == WQMAppIconRemoteGeneration;
+        if ([WQMAppIconRemotePending()[bundleIdentifier] unsignedIntegerValue] == generation) {
+            [WQMAppIconRemotePending() removeObjectForKey:bundleIdentifier];
+        }
+    }
+    // A stale lookup finishing must not settle a list that is already
+    // waiting on the fresh lookup the refresh started.
+    if (current) WQMAppIconPostResolved(bundleIdentifier);
+}
+
+/// The App Store artwork lookup. `sourceDefinitive` says the subscription
+/// sources were all read and none had this app: only then is an App Store
+/// miss remembered, so a source that merely failed to download is retried
+/// instead of the letter tile becoming final.
+static void WQMAppIconRunAppStoreLookup(NSString *bundleIdentifier, NSString *country,
+                                        NSInteger attempt, BOOL sourceDefinitive,
+                                        NSUInteger generation)
+{
+    if (!WQMAppIconRemoteGenerationIsCurrent(generation)) {
+        WQMAppIconFinishRemote(bundleIdentifier, generation);
+        return;
+    }
+    WQMAppIconLookupArtwork(bundleIdentifier, country, ^(NSString *artwork, BOOL definitive) {
+        if (!WQMAppIconRemoteGenerationIsCurrent(generation)) {
+            WQMAppIconFinishRemote(bundleIdentifier, generation);
+            return;
+        }
+        if (artwork.length) {
+            WQMAppIconDownloadRemoteImage(artwork, bundleIdentifier, generation,
+                                          ^(BOOL applied) {
+                // A dead artwork link is a transient failure, not a miss.
+                WQMAppIconFinishRemote(bundleIdentifier, generation);
+            });
+            return;
+        }
+        if (!definitive && attempt < 1) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                           dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                WQMAppIconRunAppStoreLookup(bundleIdentifier, country, attempt + 1,
+                                            sourceDefinitive, generation);
+            });
+            return;
+        }
+        if (country.length == 0) {
+            WQMAppIconRunAppStoreLookup(bundleIdentifier, @"cn", 0, sourceDefinitive,
+                                        generation);
+            return;
+        }
+        if (definitive && sourceDefinitive) {
+            WQMAppIconRecordRemoteMiss(bundleIdentifier);
+        } else {
+        }
+        WQMAppIconFinishRemote(bundleIdentifier, generation);
+    });
+}
+
+/// Remote order, after the system/local icon came up empty: the user's
+/// icon subscription sources first (first match wins), then the App Store,
+/// then the letter tile. A source icon that fails to download (a dead
+/// link, a 404) falls through to the App Store instead of ending here.
+static void WQMAppIconRunRemoteLookup(NSString *bundleIdentifier, NSString *displayName,
+                                      NSUInteger generation)
+{
+    if (!WQMAppIconRemoteGenerationIsCurrent(generation)) {
+        WQMAppIconFinishRemote(bundleIdentifier, generation);
+        return;
+    }
+    if (!WQMAppIconSourceURLs().count) {
+        WQMAppIconRunAppStoreLookup(bundleIdentifier, nil, 0, YES, generation);
+        return;
+    }
+    WQMAppIconLookupSourceIcon(bundleIdentifier, displayName, 0, YES,
+        ^(NSString *iconURL, BOOL definitive) {
+        if (!WQMAppIconRemoteGenerationIsCurrent(generation)) {
+            WQMAppIconFinishRemote(bundleIdentifier, generation);
+            return;
+        }
+        if (!iconURL.length) {
+            WQMAppIconRunAppStoreLookup(bundleIdentifier, nil, 0, definitive, generation);
+            return;
+        }
+        WQMAppIconDownloadRemoteImage(iconURL, bundleIdentifier, generation,
+                                      ^(BOOL applied) {
+            if (applied) {
+                WQMAppIconFinishRemote(bundleIdentifier, generation);
+            } else {
+                // Not definitive: the source has this app, its icon link
+                // just failed this time.
+                WQMAppIconRunAppStoreLookup(bundleIdentifier, nil, 0, NO, generation);
+            }
+        });
+    });
+}
+
+static void WQMAppIconFetchRemoteIcon(NSString *bundleIdentifier, NSString *displayName)
+{
+    if (!bundleIdentifier.length || !WQMAppIconRemoteEnabled()) return;
+    // A remembered miss already covers the sources as they were when it
+    // was recorded; refreshing, adding or removing a source clears it.
+    if (WQMAppIconRemoteRecentlyMissed(bundleIdentifier)) return;
+    if (!WQMAppIconRemoteRetryDue(bundleIdentifier)) return;
+    NSUInteger generation;
+    @synchronized (WQMAppIconRemotePending()) {
+        if (WQMAppIconRemotePending()[bundleIdentifier]) return;
+        generation = WQMAppIconRemoteGeneration;
+        WQMAppIconRemotePending()[bundleIdentifier] = @(generation);
+    }
+    @synchronized (WQMAppIconRemoteAttempts()) {
+        WQMAppIconRemoteAttempts()[bundleIdentifier] =
+            @([NSDate date].timeIntervalSince1970);
+    }
+    static NSTimeInterval lastStart;
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    NSTimeInterval delay = 0;
+    @synchronized (WQMAppIconService.class) {
+        // Stagger starts a little, but cap the accumulated delay: with a
+        // screenful of icon-less apps the last one used to wait tens of
+        // seconds before its lookup even began.
+        delay = MIN(2.0, MAX(0, 0.25 - (now - lastStart)));
+        lastStart = now + delay;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+                   dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        WQMAppIconRunRemoteLookup(bundleIdentifier, displayName, generation);
+    });
+}
+
+@implementation WQMAppIconService
+
++ (UIImage *)iconForBundleIdentifier:(NSString *)bundleIdentifier displayName:(NSString *)displayName
+{
+    if (!bundleIdentifier.length) return WQMFallbackIcon(@"", displayName);
+    UIImage *cached = [WQMAppIconMemoryCache() objectForKey:bundleIdentifier];
+    return cached ?: WQMFallbackIcon(bundleIdentifier, displayName);
+}
+
++ (void)requestIconForBundleIdentifier:(NSString *)bundleIdentifier displayName:(NSString *)displayName
+{
+    if (!bundleIdentifier.length) return;
+    UIImage *cached = [WQMAppIconMemoryCache() objectForKey:bundleIdentifier];
+    if (cached) {
+        BOOL fallback = NO;
+        @synchronized (WQMAppIconFallbackIdentifiers()) {
+            fallback = [WQMAppIconFallbackIdentifiers() containsObject:bundleIdentifier];
+        }
+        if (fallback) {
+            [WQMAppIconWorkQueue() addOperationWithBlock:^{
+                UIImage *disk = WQMAppIconDiskImage(bundleIdentifier);
+                if (disk) {
+                    @synchronized (WQMAppIconFallbackIdentifiers()) {
+                        [WQMAppIconFallbackIdentifiers() removeObject:bundleIdentifier];
+                    }
+                    [WQMAppIconMemoryCache() setObject:disk forKey:bundleIdentifier];
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [NSNotificationCenter.defaultCenter
+                            postNotificationName:WQMAppIconDidResolveNotification
+                                          object:nil
+                                        userInfo:@{WQMAppIconBundleIdentifierKey: bundleIdentifier}];
+                    });
+                } else {
+                    // Misses and the retry interval are checked inside.
+                    WQMAppIconFetchRemoteIcon(bundleIdentifier, displayName);
+                }
+            }];
+        }
+        return;
+    }
+    if (NSThread.isMainThread) WQMAppIconRenderScale = WQMAppIconCurrentScreenScale();
+    NSUInteger generation;
+    @synchronized (WQMAppIconPendingIdentifiers()) {
+        if ([WQMAppIconPendingIdentifiers() containsObject:bundleIdentifier]) return;
+        [WQMAppIconPendingIdentifiers() addObject:bundleIdentifier];
+        generation = WQMAppIconGeneration;
+    }
+    // An icon a screen waits for goes ahead of the background warm-up.
+    NSBlockOperation *operation = [NSBlockOperation new];
+    operation.queuePriority = NSOperationQueuePriorityVeryHigh;
+    __weak NSBlockOperation *weakOperation = operation;
+    [operation addExecutionBlock:^{
+        if (weakOperation.cancelled) return;
+        NSUInteger currentGeneration;
+        @synchronized (WQMAppIconPendingIdentifiers()) {
+            currentGeneration = WQMAppIconGeneration;
+        }
+        if (generation != currentGeneration) return;
+
+        UIImage *diskIcon = WQMAppIconDiskImage(bundleIdentifier);
+        UIImage *resolved = diskIcon ?: WQMResolveIcon(bundleIdentifier);
+        if (generation != currentGeneration) return;
+        if (!resolved) WQMAppIconFetchRemoteIcon(bundleIdentifier, displayName);
+        BOOL actualIcon = resolved != nil;
+        UIImage *icon = resolved ?: WQMFallbackIcon(bundleIdentifier, displayName);
+        if (actualIcon) {
+            WQMAppIconStoreDiskImage(icon, bundleIdentifier);
+            @synchronized (WQMAppIconFallbackIdentifiers()) {
+                [WQMAppIconFallbackIdentifiers() removeObject:bundleIdentifier];
+            }
+            [WQMAppIconMemoryCache() setObject:icon forKey:bundleIdentifier];
+        } else {
+            // A remote image may have landed while we were resolving; do not
+            // replace a real icon with the letter fallback, nor mark it as one.
+            if (![WQMAppIconMemoryCache() objectForKey:bundleIdentifier]) {
+                @synchronized (WQMAppIconFallbackIdentifiers()) {
+                    [WQMAppIconFallbackIdentifiers() addObject:bundleIdentifier];
+                }
+                [WQMAppIconMemoryCache() setObject:icon forKey:bundleIdentifier];
+            }
+        }
+        @synchronized (WQMAppIconPendingIdentifiers()) {
+            [WQMAppIconPendingIdentifiers() removeObject:bundleIdentifier];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSNotificationCenter.defaultCenter postNotificationName:WQMAppIconDidResolveNotification
+                                                              object:nil
+                                                            userInfo:@{WQMAppIconBundleIdentifierKey:
+                                                                           bundleIdentifier}];
+        });
+    }];
+    [WQMAppIconWorkQueue() addOperation:operation];
+}
+
++ (void)prewarmIconsForBundleIdentifiers:(NSArray<NSString *> *)bundleIdentifiers
+{
+    static NSMutableSet<NSString *> *warming;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ warming = [NSMutableSet new]; });
+    for (NSString *bundleIdentifier in bundleIdentifiers) {
+        if (!bundleIdentifier.length || [WQMAppIconMemoryCache() objectForKey:bundleIdentifier]) continue;
+        @synchronized (warming) {
+            if ([warming containsObject:bundleIdentifier]) continue;
+            [warming addObject:bundleIdentifier];
+        }
+        NSBlockOperation *operation = [NSBlockOperation blockOperationWithBlock:^{
+            // Disk only: the memory cache stays for what is on screen.
+            NSURL *url = WQMAppIconDiskURL(bundleIdentifier);
+            NSString *stored = WQMAppIconIndexStamp(bundleIdentifier);
+            NSString *current = WQMAppIconStamp(bundleIdentifier);
+            BOOL ready = url && stored && [NSFileManager.defaultManager fileExistsAtPath:url.path] &&
+                         (!current || [stored isEqualToString:current]);
+            BOOL pending;
+            @synchronized (WQMAppIconPendingIdentifiers()) {
+                pending = [WQMAppIconPendingIdentifiers() containsObject:bundleIdentifier];
+            }
+            if (!ready && !pending && ![WQMAppIconMemoryCache() objectForKey:bundleIdentifier]) {
+                UIImage *resolved = WQMResolveIcon(bundleIdentifier);
+                if (resolved) WQMAppIconStoreDiskImage(resolved, bundleIdentifier);
+            }
+            @synchronized (warming) { [warming removeObject:bundleIdentifier]; }
+        }];
+        operation.queuePriority = NSOperationQueuePriorityVeryLow;
+        operation.qualityOfService = NSQualityOfServiceUtility;
+        [WQMAppIconWorkQueue() addOperation:operation];
+    }
+}
+
++ (WQMAppIconState)iconStateForBundleIdentifier:(NSString *)bundleIdentifier
+{
+    if (!bundleIdentifier.length) return WQMAppIconStateUnavailable;
+    BOOL cached = [WQMAppIconMemoryCache() objectForKey:bundleIdentifier] != nil;
+    BOOL fallback = NO;
+    @synchronized (WQMAppIconFallbackIdentifiers()) {
+        fallback = [WQMAppIconFallbackIdentifiers() containsObject:bundleIdentifier];
+    }
+    if (cached && !fallback) return WQMAppIconStateReady;
+    if (!cached) return WQMAppIconStateLoading;
+    // Only the letter tile so far. It is final only for a remembered
+    // definitive miss (or remote icons off); a transient failure becomes
+    // Loading again once the retry interval passes, so showing the row
+    // asks again instead of the tile being permanent.
+    if (!WQMAppIconRemoteEnabled() ||
+        WQMAppIconRemoteRecentlyMissed(bundleIdentifier)) {
+        return WQMAppIconStateUnavailable;
+    }
+    BOOL remotePending = NO;
+    @synchronized (WQMAppIconRemotePending()) {
+        remotePending = WQMAppIconRemotePending()[bundleIdentifier] != nil;
+    }
+    if (remotePending) return WQMAppIconStateLoading;
+    return WQMAppIconRemoteRetryDue(bundleIdentifier)
+        ? WQMAppIconStateLoading : WQMAppIconStateUnavailable;
+}
+
++ (void)cancelPendingRequests
+{
+    @synchronized (WQMAppIconPendingIdentifiers()) {
+        WQMAppIconGeneration++;
+        [WQMAppIconPendingIdentifiers() removeAllObjects];
+    }
+    [WQMAppIconWorkQueue() cancelAllOperations];
+}
+
++ (NSArray<NSString *> *)iconSourceURLs
+{
+    return WQMAppIconSourceURLs();
+}
+
++ (void)setIconSourceURLs:(NSArray<NSString *> *)urls
+{
+    [NSUserDefaults.standardUserDefaults setObject:urls ?: @[]
+                                            forKey:WQMAppIconSourceURLsKey];
+    @synchronized (WQMAppIconSourceMaps()) {
+        WQMAppIconSourceGeneration++;
+        [WQMAppIconSourceMaps() removeAllObjects];
+    }
+    WQMAppIconResetRemoteMatching();
+}
+
++ (void)refreshIconSourcesManuallyWithCompletion:(void (^)(BOOL success))completion
+{
+    WQMAppIconRefreshSources(YES, completion);
+}
+
++ (void)refreshIconSourcesOnLaunch
+{
+    static BOOL started;
+    @synchronized (WQMAppIconService.class) {
+        if (started) return;
+        started = YES;
+    }
+    // 启动刷新图标源并清图标缓存更新一次（成功才清，照手动刷新）。
+    WQMAppIconRefreshSources(YES, nil);
+}
+
++ (void)clearCache
+{
+    [self cancelPendingRequests];
+    [WQMAppIconMemoryCache() removeAllObjects];
+    [WQMAppIconFallbackCache() removeAllObjects];
+    NSArray<NSURL *> *items = [NSFileManager.defaultManager
+        contentsOfDirectoryAtURL:WQMAppIconDiskDirectory()
+      includingPropertiesForKeys:nil
+                         options:NSDirectoryEnumerationSkipsHiddenFiles
+                           error:nil] ?: @[];
+    for (NSURL *url in items) {
+        [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+    }
+    @synchronized (WQMAppIconIndex()) { [WQMAppIconIndex() removeAllObjects]; }
+    @synchronized (WQMAppIconFallbackIdentifiers()) {
+        [WQMAppIconFallbackIdentifiers() removeAllObjects];
+    }
+    @synchronized (WQMAppIconRemoteAttempts()) {
+        [WQMAppIconRemoteAttempts() removeAllObjects];
+    }
+}
+
+@end
