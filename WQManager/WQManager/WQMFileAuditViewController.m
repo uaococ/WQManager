@@ -494,6 +494,7 @@ static const NSUInteger WQMLargeFileLimit = 50;
     for (WQMAuditFile *file in picked) [paths addObject:file.absolutePath];
     [self setPicking:NO];
     [WQMFilePasteboard.shared stagePaths:paths move:move];
+    [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
     [WQMAlertPresenter showToast:move ? WQML(@"BROWSER_CUT_DONE", @"已剪切")
                                       : WQML(@"BROWSER_COPIED", @"已复制")];
 }
@@ -800,6 +801,7 @@ static const NSUInteger WQMLargeFileLimit = 50;
                                       identifier:nil
                                          handler:^(__unused UIAction *action) {
         [WQMFilePasteboard.shared stagePaths:@[path] move:NO];
+        [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
         [WQMAlertPresenter showToast:WQML(@"BROWSER_COPIED", @"已复制")];
     }]];
     if (writable) {
@@ -808,6 +810,7 @@ static const NSUInteger WQMLargeFileLimit = 50;
                                           identifier:nil
                                              handler:^(__unused UIAction *action) {
             [WQMFilePasteboard.shared stagePaths:@[path] move:YES];
+            [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
             [WQMAlertPresenter showToast:WQML(@"BROWSER_CUT_DONE", @"已剪切")];
         }]];
         [actions addObject:[UIAction actionWithTitle:WQML(@"BROWSER_RENAME", @"重命名")
@@ -823,6 +826,7 @@ static const NSUInteger WQMLargeFileLimit = 50;
                                               identifier:nil
                                                  handler:^(__unused UIAction *action) {
         UIPasteboard.generalPasteboard.string = path;
+        [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
         [WQMAlertPresenter showToast:WQML(@"LENS_COPIED_PATH", @"已复制路径")];
     }];
     [actions addObject:copyPathAction];
@@ -906,6 +910,7 @@ static const NSUInteger WQMLargeFileLimit = 50;
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
             if (ok) {
+                [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
                 [WQMAlertPresenter showToast:WQML(@"BROWSER_RENAMED", @"已重命名")];
                 // The listed name and path changed: rescan, as a pull
                 // refresh does.

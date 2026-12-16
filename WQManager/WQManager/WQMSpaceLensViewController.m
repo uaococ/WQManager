@@ -240,7 +240,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     UIButton *_selectButton;
     UIButton *_searchButton;
     UIButton *_newFolderButton;
-    UIButton *_refreshButton;
     UISearchBar *_searchBar;
     NSString *_searchQuery;
     /// Recursive search of the current folder: matches from every level
@@ -512,27 +511,26 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     _pasteButton.showsMenuAsPrimaryAction = NO;
     _selectButton = [UIButton buttonWithType:UIButtonTypeSystem];
     _selectButton.translatesAutoresizingMaskIntoConstraints = NO;
-    [_selectButton setTitle:WQML(@"LENS_SELECT", @"选择") forState:UIControlStateNormal];
+    [_selectButton setImage:[UIImage systemImageNamed:@"checkmark.circle"]
+                   forState:UIControlStateNormal];
     _selectButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
     _selectButton.tintColor = WQMTheme.textPrimaryColor;
+    _selectButton.accessibilityLabel = WQML(@"LENS_SELECT", @"选择");
     _selectButton.accessibilityIdentifier = @"space.lens.select";
     [_selectButton addTarget:self action:@selector(togglePicking:)
             forControlEvents:UIControlEventTouchUpInside];
     [_selectButton.heightAnchor constraintEqualToConstant:40].active = YES;
-    [_selectButton setContentHuggingPriority:UILayoutPriorityRequired
-                                     forAxis:UILayoutConstraintAxisHorizontal];
+    [_selectButton.widthAnchor constraintGreaterThanOrEqualToConstant:32].active = YES;
     _searchButton = iconButton(@"magnifyingglass", WQML(@"LENS_SEARCH", @"搜索"),
                                @"space.lens.search", @selector(searchTapped:));
     // One tap, straight to naming the new folder; no menu in between.
     _newFolderButton = iconButton(@"folder.badge.plus", WQML(@"BROWSER_NEW_FOLDER", @"新建文件夹"),
                                   @"space.lens.newFolder", @selector(newFolderTapped:));
-    _refreshButton = iconButton(@"arrow.clockwise", WQML(@"LENS_REFRESH", @"重新测量"),
-                                @"space.lens.refresh", @selector(refreshCurrentLevel:));
-    _importButton = iconButton(@"tray.and.arrow.down", WQML(@"BROWSER_IMPORT", @"导入文件"),
+    _importButton = iconButton(@"plus", WQML(@"BROWSER_IMPORT", @"导入文件"),
                                @"space.lens.import", @selector(importTapped:));
 
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[
-        _pasteButton, _selectButton, _searchButton, _importButton, _newFolderButton, _refreshButton]];
+        _pasteButton, _selectButton, _searchButton, _newFolderButton, _importButton]];
     stack.axis = UILayoutConstraintAxisHorizontal;
     stack.alignment = UIStackViewAlignmentCenter;
     // Sort and bubble buttons are gone; the remaining buttons breathe.
@@ -572,7 +570,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     _newFolderButton.enabled = ![self writeRefusedForPath:[self currentPath]];
     _importButton.hidden = _readOnly || _picking;
     _importButton.enabled = ![self writeRefusedForPath:[self currentPath]];
-    _refreshButton.hidden = _picking;
     [self updateFavoriteButton];
 }
 
@@ -1017,6 +1014,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     NSString *path = self.currentPath;
     if (!path.length) return;
     UIPasteboard.generalPasteboard.string = path;
+    [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
     [WQMAlertPresenter showToast:WQML(@"LENS_COPIED_PATH", @"已复制路径")];
 }
 
@@ -1032,6 +1030,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     if (!path.length) return;
     BOOL now = [WQMExtraTools toggleFavoritePath:path];
     [self updateFavoriteButton];
+    [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
     [WQMAlertPresenter showToast:now ? WQML(@"FAVORITE_ADDED", @"已收藏")
                                      : WQML(@"FAVORITE_REMOVED", @"已取消收藏")];
 }
@@ -1087,6 +1086,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
             if (!self) return;
             [self refreshAfterFileOperation];
             if (landed == urls.count) {
+                [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
                 [WQMAlertPresenter showToast:WQML(@"BROWSER_IMPORTED", @"已导入")];
             } else {
                 [self presentMessage:WQML(@"BROWSER_IMPORT_FAILED", @"导入失败")
@@ -1471,17 +1471,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     return rows;
 }
 
-- (void)refreshCurrentLevel:(id)sender
-{
-    NSString *path = [self currentPath];
-    if (path.length) {
-        [_cache removeObjectForKey:path];
-        [_noAccessCache removeObjectForKey:path];
-    }
-    [self reloadCurrentLevel];
-    if (_searchQuery.length) [self runSearch];
-}
-
 - (void)refreshPulled:(UIRefreshControl *)control
 {
     NSString *path = [self currentPath];
@@ -1505,8 +1494,12 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 {
     _picking = picking;
     if (!picking) [_picked removeAllIndexes];
-    [_selectButton setTitle:picking ? WQML(@"LENS_DONE", @"完成") : WQML(@"LENS_SELECT", @"选择")
+    [_selectButton setTitle:picking ? WQML(@"LENS_DONE", @"完成") : nil
                    forState:UIControlStateNormal];
+    [_selectButton setImage:picking ? nil : [UIImage systemImageNamed:@"checkmark.circle"]
+                   forState:UIControlStateNormal];
+    _selectButton.accessibilityLabel = picking ? WQML(@"LENS_DONE", @"完成")
+                                               : WQML(@"LENS_SELECT", @"选择");
     // The query must not change under a selection: picked rows are indexes
     // into the filtered list.
     _searchBar.userInteractionEnabled = !picking;
@@ -1809,6 +1802,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
                                           WQML(@"LENS_DELETE_FAILED", @"%lu 项未能删除"),
                                           (unsigned long)(items.count - removed)]];
                 } else if (lastGroup) {
+                    [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
                     [WQMAlertPresenter showToast:WQML(@"LENS_TRASH_RESULT_TITLE", @"已移入回收站")];
                 }
                 if (completion) completion();
@@ -1928,6 +1922,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
              identifier:nil
                 handler:^(__unused UIAction *action) {
         BOOL now = [WQMExtraTools toggleFavoritePath:path];
+        [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
         [WQMAlertPresenter showToast:now ? WQML(@"FAVORITE_ADDED", @"已收藏")
                                          : WQML(@"FAVORITE_REMOVED", @"已取消收藏")];
     }]];
@@ -1959,6 +1954,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
                                       identifier:nil
                                          handler:^(__unused UIAction *action) {
         UIPasteboard.generalPasteboard.string = path;
+        [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
         [WQMAlertPresenter showToast:WQML(@"LENS_COPIED_PATH", @"已复制路径")];
     }];
     [actions addObject:copyPathAction];
@@ -2003,6 +1999,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
     if (!paths.count) return;
     // Shared with the container browser: copy here, paste there, and back.
     [WQMFilePasteboard.shared stagePaths:paths move:move];
+    [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
     [WQMAlertPresenter showToast:move ? WQML(@"BROWSER_CUT_DONE", @"已剪切")
                                       : WQML(@"BROWSER_COPIED", @"已复制")];
     [self updateTopBar];
@@ -2129,7 +2126,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
             [WQMLongOperationBanner.shared hide];
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
-            if (move && landed == paths.count) [WQMFilePasteboard.shared clear];
+            if (landed == paths.count) [WQMFilePasteboard.shared clear];
             [self refreshAfterFileOperation];
             if (failure || landed + skipped < paths.count) {
                 NSString *body = [NSString stringWithFormat:
@@ -2137,6 +2134,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
                     (unsigned long)landed, (unsigned long)skipped, failure ?: @""];
                 [self presentMessage:WQML(@"BROWSER_PASTE_FAILED", @"粘贴失败") body:body];
             } else if (landed == paths.count) {
+                [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
                 [WQMAlertPresenter showToast:WQML(@"BROWSER_PASTED", @"已粘贴")];
             }
         });
@@ -2184,6 +2182,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
             if (!self) return;
             [self refreshAfterFileOperation];
             if (ok) {
+                [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
                 [WQMAlertPresenter showToast:WQML(@"BROWSER_RENAMED", @"已重命名")];
             } else {
                 [self presentMessage:WQML(@"BROWSER_RENAME_FAILED", @"重命名失败")
@@ -2233,7 +2232,10 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
             [self refreshAfterFileOperation];
-            if (!ok) {
+            if (ok) {
+                [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
+                [WQMAlertPresenter showToast:WQML(@"BROWSER_NEW_FOLDER_DONE", @"已新建文件夹")];
+            } else {
                 [self presentMessage:WQML(@"BROWSER_NEW_FOLDER_FAILED", @"新建文件夹失败")
                                 body:failure ?: WQML(@"BROWSER_NAME_INVALID",
                                     @"名字不能是空的，也不能包含「/」，同名项目已存在时也不会覆盖。")];

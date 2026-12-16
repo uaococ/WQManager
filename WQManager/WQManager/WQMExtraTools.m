@@ -336,6 +336,7 @@ BOOL wqm_token_covers_path(NSString *path)
             if (borrowed) wq_grant_release(container);
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (ok) {
+                    [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
                     [WQMAlertPresenter showToast:WQML(@"CLEAR_APP_DATA_DONE", @"已清空数据")];
                 } else {
                     WQMShowMessage(weakPresenter,
@@ -456,6 +457,7 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
         dispatch_async(dispatch_get_main_queue(), ^{
             if (refresh) refresh();
             if (zipPath) {
+                [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
                 [WQMAlertPresenter showToast:WQML(@"ZIP_COMPRESSED", @"已压缩")];
             } else {
                 WQMShowMessage(weakPresenter, WQML(@"ZIP_COMPRESS_FAILED", @"压缩失败"),
@@ -585,6 +587,7 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
         dispatch_async(dispatch_get_main_queue(), ^{
             if (refresh) refresh();
             if (ok) {
+                [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
                 [WQMAlertPresenter showToast:WQML(@"ZIP_EXTRACTED", @"已解压")];
             } else {
                 WQMShowMessage(weakPresenter, WQML(@"ZIP_EXTRACT_FAILED", @"解压失败"),
@@ -771,6 +774,8 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
         if (!self) return;
         self->_paths = [WQMExtraTools favoritePaths];
         [self.tableView reloadData];
+        [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
+        [WQMAlertPresenter showToast:WQML(@"FAVORITE_REMOVED", @"已取消收藏")];
     }];
     remove.image = [UIImage systemImageNamed:@"star.slash"];
     return [UISwipeActionsConfiguration configurationWithActions:@[remove]];
@@ -854,6 +859,7 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
         BOOL ok = [WQMExtraTools writeData:data toPath:path error:&failure];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (ok) {
+                [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
                 [WQMAlertPresenter showToast:WQML(@"EDITOR_SAVED", @"已保存")];
             } else {
                 WQMShowMessage(weakSelf, WQML(@"EDITOR_SAVE_FAILED", @"保存失败"),
@@ -1100,6 +1106,7 @@ static id WQMMutablePlistCopy(id object)
         BOOL ok = data && [WQMExtraTools writeData:data toPath:path error:&failure];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (ok) {
+                [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
                 [WQMAlertPresenter showToast:WQML(@"EDITOR_SAVED", @"已保存")];
             } else {
                 WQMShowMessage(weakSelf, WQML(@"EDITOR_SAVE_FAILED", @"保存失败"),

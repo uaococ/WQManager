@@ -1057,6 +1057,7 @@ static NSString *WQMBackupsItemKey(WQMBackupsItem *item)
     [alert addAction:[UIAlertAction actionWithTitle:WQML(@"COPY_PATH", @"复制路径") style:UIAlertActionStyleDefault
                                             handler:^(__unused UIAlertAction *action) {
         UIPasteboard.generalPasteboard.string = path;
+        [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
         [WQMAlertPresenter showToast:WQML(@"LENS_COPIED_PATH", @"已复制路径")];
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:WQML(@"CLOSE", @"关闭") style:UIAlertActionStyleCancel handler:nil]];

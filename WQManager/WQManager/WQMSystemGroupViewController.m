@@ -281,6 +281,7 @@ static NSAttributedString *WQMSystemGroupSizeText(NSString *formatted)
 - (void)copyRootPath
 {
     UIPasteboard.generalPasteboard.string = self.rootPath;
+    [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
     [WQMAlertPresenter showToast:WQML(@"LENS_COPIED_PATH", @"已复制路径")];
 }
 
@@ -335,6 +336,7 @@ static NSAttributedString *WQMSystemGroupSizeText(NSString *formatted)
             [self.refreshControl endRefreshing];
             if (self.toastWhenDone) {
                 self.toastWhenDone = NO;
+                [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
                 [WQMAlertPresenter showToast:WQML(@"CONTAINERS_REFRESHED", @"已刷新")];
             }
         });

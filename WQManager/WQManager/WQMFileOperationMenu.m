@@ -10,6 +10,7 @@
 #import "WQMSafetyPolicy.h"
 #import "WQAccess.h"
 #import "WQMExtraTools.h"
+#import "WQMTheme.h"
 
 @implementation WQMFileOperationMenu
 
@@ -33,6 +34,7 @@
                                       identifier:nil
                                          handler:^(__unused UIAction *action) {
         [WQMFilePasteboard.shared stagePaths:paths move:NO];
+        [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
         [WQMAlertPresenter showToast:WQML(@"BROWSER_COPIED", @"已复制")];
     }]];
     if (allowCut) {
@@ -41,6 +43,7 @@
                                           identifier:nil
                                              handler:^(__unused UIAction *action) {
             [WQMFilePasteboard.shared stagePaths:paths move:YES];
+            [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
             [WQMAlertPresenter showToast:WQML(@"BROWSER_CUT_DONE", @"已剪切")];
         }]];
     }
@@ -67,6 +70,7 @@
                  identifier:nil
                     handler:^(__unused UIAction *action) {
             BOOL now = [WQMExtraTools toggleFavoritePath:path];
+            [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
             [WQMAlertPresenter showToast:now ? WQML(@"FAVORITE_ADDED", @"已收藏")
                                              : WQML(@"FAVORITE_REMOVED", @"已取消收藏")];
             if (refresh) refresh();
@@ -147,6 +151,7 @@
         dispatch_async(dispatch_get_main_queue(), ^{
             if (refresh) refresh();
             if (ok) {
+                [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
                 [WQMAlertPresenter showToast:WQML(@"BROWSER_RENAMED", @"已重命名")];
             } else {
                 [self presentFailure:WQML(@"BROWSER_RENAME_FAILED", @"重命名失败")

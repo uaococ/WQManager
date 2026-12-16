@@ -209,6 +209,7 @@ typedef NS_ENUM(NSInteger, WQMSettingsSection) {
     [WQMAppIconService refreshIconSourcesManuallyWithCompletion:^(BOOL success) {
         typeof(self) strongSelf = weakSelf;
         [strongSelf setRefreshing:NO];
+        if (success) [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
         [WQMAlertPresenter showToast:success
             ? WQML(@"ICON_SOURCE_REFRESHED", @"已刷新")
             : WQML(@"ICON_SOURCE_REFRESH_FAILED", @"刷新失败")];

@@ -80,8 +80,8 @@ typedef NS_ENUM(NSInteger, WQMDetailAppState) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         UIPasteboard.generalPasteboard.string = self->_backup.path;
-        [WQMAlertPresenter showToast:WQML(@"LENS_COPIED_PATH", @"已复制路径")];
         [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
+        [WQMAlertPresenter showToast:WQML(@"LENS_COPIED_PATH", @"已复制路径")];
     }];
     // Copy the whole backup directory into the shared pasteboard, read from
     // the current record when the menu opens. No cut or rename: the backup

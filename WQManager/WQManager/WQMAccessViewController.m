@@ -110,12 +110,14 @@
         if ([WQMExtraTools savedTokenCount] > 0) return;
         NSUInteger ok = [WQMExtraTools importTokensFromPasteboard];
         [self applyCurrentState];
+        if (ok) [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
         [WQMAlertPresenter showToast:ok
             ? WQML(@"SANDBOX_TOKEN_IMPORTED", @"已导入 Token")
             : WQML(@"SANDBOX_TOKEN_IMPORT_FAILED", @"导入失败")];
     } else if ([WQMExtraTools savedTokenCount] > 0) {
         [WQMExtraTools clearSavedTokens];
         [self applyCurrentState];
+        [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
         [WQMAlertPresenter showToast:WQML(@"SANDBOX_TOKEN_CLEARED", @"已清除 Token")];
     }
 }

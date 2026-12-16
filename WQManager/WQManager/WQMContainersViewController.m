@@ -579,6 +579,7 @@ static NSString *WQMContainersEntrySizeText(WQMContainerEntry *entry)
 {
     UIPasteboard.generalPasteboard.string =
         @"/private/var/mobile/Containers/Shared/AppGroup";
+    [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
     [WQMAlertPresenter showToast:WQML(@"LENS_COPIED_PATH", @"已复制路径")];
 }
 
@@ -998,6 +999,7 @@ static NSString *WQMContainersEntrySizeText(WQMContainerEntry *entry)
                                       identifier:nil
                                          handler:^(__unused UIAction *action) {
         UIPasteboard.generalPasteboard.string = path;
+        [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
         [WQMAlertPresenter showToast:WQML(@"LENS_COPIED_PATH", @"已复制路径")];
     }]];
     return [UIMenu menuWithChildren:actions];
