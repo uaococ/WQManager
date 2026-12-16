@@ -92,11 +92,6 @@ static NSString *WQMStorageBytes(unsigned long long bytes)
     return 5;
 }
 
-- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section
-{
-    return WQML(@"STORAGE_SECTION_USAGE", @"当前占用");
-}
-
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
 {
     return WQML(@"STORAGE_USAGE_FOOTER",
