@@ -9,6 +9,10 @@
     NSDictionary *_environment;
     BOOL _checking;
     NSUInteger _checkGeneration;
+    BOOL _transitionFinished;
+    NSDictionary *_pendingEnvironment;
+    NSUInteger _pendingGeneration;
+    BOOL _hasPendingResult;
 }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad
@@ -16,6 +20,7 @@
     [super viewDidLoad];
     self.title = WQML(@"ACCESS_TITLE", @"访问能力");
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
+    WQMSettingsApplyTransparentNavigationBarAppearance(self.navigationItem);
     self.tableView.backgroundColor = WQMTheme.canvasColor;
     WQMSettingsApplyLargeTitleTopSpacing(self.tableView, 16);
     self.tableView.cellLayoutMarginsFollowReadableWidth = YES;
@@ -25,6 +30,9 @@
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
+    _transitionFinished = !animated;
+    _hasPendingResult = NO;
+    _pendingEnvironment = nil;
     // Every entry re-checks all five rows from scratch; never show the
     // previous entry's saved state while checking.
     _environment = nil;
@@ -37,11 +45,31 @@
         [WQMExtraTools consumeSavedTokens];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != self->_checkGeneration) return;
+            if (!self->_transitionFinished) {
+                // Keep the result until the push transition ends; reloading
+                // mid-transition re-lays-out the table and the card jumps.
+                self->_pendingEnvironment = environment;
+                self->_pendingGeneration = generation;
+                self->_hasPendingResult = YES;
+                return;
+            }
             self->_environment = environment;
             self->_checking = NO;
             [self.tableView reloadData];
         });
     });
+}
+- (void)viewDidAppear:(BOOL)animated
+{
+    [super viewDidAppear:animated];
+    _transitionFinished = YES;
+    if (!_hasPendingResult) return;
+    _hasPendingResult = NO;
+    if (_pendingGeneration != _checkGeneration) return;
+    _environment = _pendingEnvironment;
+    _pendingEnvironment = nil;
+    _checking = NO;
+    [self.tableView reloadData];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section

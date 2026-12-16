@@ -16,6 +16,10 @@ static NSString *WQMStorageBytes(unsigned long long bytes)
 @property (nonatomic, strong, nullable) WQMStorageBreakdown *breakdown;
 @property (nonatomic) BOOL computing;
 @property (nonatomic) NSUInteger generation;
+@property (nonatomic) BOOL transitionFinished;
+@property (nonatomic, strong, nullable) WQMStorageBreakdown *pendingBreakdown;
+@property (nonatomic) NSUInteger pendingGeneration;
+@property (nonatomic) BOOL hasPendingResult;
 
 @end
 
@@ -30,6 +34,7 @@ static NSString *WQMStorageBytes(unsigned long long bytes)
 {
     [super viewDidLoad];
     self.title = WQML(@"STORAGE_TITLE", @"存储占用");
+    WQMSettingsApplyTransparentNavigationBarAppearance(self.navigationItem);
     self.view.backgroundColor = WQMTheme.canvasColor;
     self.tableView.backgroundColor = WQMTheme.canvasColor;
     // First section carries a header; the shared distance is to it.
@@ -60,7 +65,23 @@ static NSString *WQMStorageBytes(unsigned long long bytes)
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
+    self.transitionFinished = !animated;
+    self.hasPendingResult = NO;
+    self.pendingBreakdown = nil;
     [self refresh];
+}
+
+- (void)viewDidAppear:(BOOL)animated
+{
+    [super viewDidAppear:animated];
+    self.transitionFinished = YES;
+    if (!self.hasPendingResult) return;
+    self.hasPendingResult = NO;
+    if (self.pendingGeneration != self.generation) return;
+    self.breakdown = self.pendingBreakdown;
+    self.pendingBreakdown = nil;
+    self.computing = NO;
+    [self.tableView reloadData];
 }
 
 - (void)refresh
@@ -76,6 +97,14 @@ static NSString *WQMStorageBytes(unsigned long long bytes)
         dispatch_async(dispatch_get_main_queue(), ^{
             typeof(self) self = weakSelf;
             if (!self || self.generation != generation) return;
+            if (!self.transitionFinished) {
+                // Keep the result until the push transition ends; reloading
+                // mid-transition re-lays-out the table and the card jumps.
+                self.pendingBreakdown = breakdown;
+                self.pendingGeneration = generation;
+                self.hasPendingResult = YES;
+                return;
+            }
             self.breakdown = breakdown;
             self.computing = NO;
             [self.tableView reloadData];

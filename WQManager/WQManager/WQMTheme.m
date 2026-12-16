@@ -17,6 +17,15 @@ void WQMSettingsApplyLargeTitleTopSpacing(UITableView *tableView, CGFloat firstC
     tableView.contentInset = inset;
 }
 
+void WQMSettingsApplyTransparentNavigationBarAppearance(UINavigationItem *item)
+{
+    UINavigationBarAppearance *appearance = [UINavigationBarAppearance new];
+    [appearance configureWithTransparentBackground];
+    item.standardAppearance = appearance;
+    item.compactAppearance = appearance;
+    item.scrollEdgeAppearance = appearance;
+}
+
 void WQMSettingsStyleListContent(UIListContentConfiguration *content)
 {
     content.textProperties.font = WQMScaledFont(16, UIFontWeightMedium, UIFontTextStyleBody, 30);

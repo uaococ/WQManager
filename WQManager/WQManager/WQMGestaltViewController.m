@@ -1062,6 +1062,8 @@ static NSArray<NSDictionary *> *WQMGestaltComputeDiff(NSDictionary *before, NSDi
 @property (nonatomic) BOOL hasWriteAccess;
 @property (nonatomic) BOOL promptedBuildMismatch;
 @property (nonatomic, strong) WKWebView *respringWebView;
+@property (nonatomic) BOOL transitionFinished;
+@property (nonatomic) BOOL hasPendingFinishLoad;
 @end
 
 @implementation WQMGestaltViewController
@@ -1076,6 +1078,7 @@ static NSArray<NSDictionary *> *WQMGestaltComputeDiff(NSDictionary *before, NSDi
     [super viewDidLoad];
     self.title = @"Gestalt";
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
+    WQMSettingsApplyTransparentNavigationBarAppearance(self.navigationItem);
     self.tableView.backgroundColor = WQMTheme.canvasColor;
     self.view.tintColor = WQMTheme.highlightColor;
     WQMSettingsApplyLargeTitleTopSpacing(self.tableView, 16);
@@ -1095,6 +1098,17 @@ static NSArray<NSDictionary *> *WQMGestaltComputeDiff(NSDictionary *before, NSDi
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
+    self.transitionFinished = !animated;
+    [self.tableView reloadData];
+}
+
+- (void)viewDidAppear:(BOOL)animated
+{
+    [super viewDidAppear:animated];
+    self.transitionFinished = YES;
+    if (!self.hasPendingFinishLoad) return;
+    self.hasPendingFinishLoad = NO;
+    [self refreshApplyButton];
     [self.tableView reloadData];
 }
 
@@ -1359,6 +1373,12 @@ static NSArray<NSDictionary *> *WQMGestaltComputeDiff(NSDictionary *before, NSDi
 - (void)finishLoad
 {
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self.transitionFinished) {
+            // Keep the result until the push transition ends; reloading
+            // mid-transition re-lays-out the table and the card jumps.
+            self.hasPendingFinishLoad = YES;
+            return;
+        }
         [self refreshApplyButton];
         [self.tableView reloadData];
     });

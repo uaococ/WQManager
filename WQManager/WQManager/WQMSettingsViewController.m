@@ -144,6 +144,7 @@ typedef NS_ENUM(NSInteger, WQMSettingsSection) {
     [super viewDidLoad];
     self.title = WQML(@"ICON_SOURCE_TITLE", @"图标订阅源");
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
+    WQMSettingsApplyTransparentNavigationBarAppearance(self.navigationItem);
     self.view.backgroundColor = WQMTheme.canvasColor;
     self.tableView.backgroundColor = WQMTheme.canvasColor;
     self.tableView.separatorColor = WQMTheme.separatorColor;
@@ -863,7 +864,7 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
             break;
         }
         case WQMSettingsRowIndex:
-            title = @"清除App索引";
+            title = @"清除索引和缓存";
             detail = @"清除应用索引和图标缓存";
             symbol = @"bolt.horizontal.circle";
             opens = NO;
