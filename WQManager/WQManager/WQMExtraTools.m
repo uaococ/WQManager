@@ -663,85 +663,8 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
 
 #pragma mark - Favorites list
 
-/// The container root a favorite sits in, when it sits in one of the
-/// known container families: the path up to and including the container
-/// directory itself (the UUID / group directory), whatever is below it.
-static NSString *WQMFavoriteContainerRoot(NSString *path, NSArray<NSString *> *family)
-{
-    NSString *normalized = path;
-    if ([normalized hasPrefix:@"/var/"])
-        normalized = [@"/private" stringByAppendingString:normalized];
-    NSArray<NSString *> *components = normalized.pathComponents;
-    for (NSUInteger i = 0; i + family.count < components.count; i++) {
-        BOOL match = YES;
-        for (NSUInteger j = 0; j < family.count; j++) {
-            if ([components[i + j] caseInsensitiveCompare:family[j]] != NSOrderedSame) { match = NO; break; }
-        }
-        if (!match) continue;
-        // The container directory is the component after the family.
-        return [NSString pathWithComponents:
-            [components subarrayWithRange:NSMakeRange(0, i + family.count + 1)]];
-    }
-    return nil;
-}
-
-/// A favorite's title: an app container shows the app's name, a system
-/// group or App Group shows the group name, anything else shows
-/// "上一级 / 当前名". The path itself stays as the subtitle. Resolving
-/// an app / App Group name reads the container's identifier, so this
-/// runs off the main queue.
-static NSString *WQMFavoriteTitle(NSString *path)
-{
-    NSString *appRoot = WQMFavoriteContainerRoot(path, @[@"Containers", @"Data", @"Application"])
-        ?: WQMFavoriteContainerRoot(path, @[@"Containers", @"Data", @"PluginKitPlugin"]);
-    if (appRoot) {
-        NSString *bundleID = wq_container_label(appRoot);
-        NSString *name = bundleID.length ? wq_display_name(bundleID) : nil;
-        if (name.length) return name;
-        if (bundleID.length) return bundleID;
-    }
-    NSString *systemRoot = WQMFavoriteContainerRoot(path, @[@"Containers", @"Shared", @"SystemGroup"]);
-    if (systemRoot) {
-        NSString *name = systemRoot.lastPathComponent;
-        if ([name hasPrefix:@"systemgroup."])
-            name = [name substringFromIndex:@"systemgroup.".length];
-        if ([name hasPrefix:@"com.apple."])
-            name = [name substringFromIndex:@"com.apple.".length];
-        if (name.length) {
-            // Below the group root the title is 组名 / 当前名, e.g.
-            // mobilegestaltcache / Caches, never Library / Caches.
-            if (![path isEqualToString:systemRoot] && path.lastPathComponent.length &&
-                ![path.lastPathComponent isEqualToString:systemRoot.lastPathComponent])
-                return [NSString stringWithFormat:@"%@ / %@", name, path.lastPathComponent];
-            return name;
-        }
-    }
-    NSString *groupRoot = WQMFavoriteContainerRoot(path, @[@"Containers", @"Shared", @"AppGroup"]);
-    if (groupRoot) {
-        NSString *identifier = wq_container_label(groupRoot);
-        if (!identifier.length) {
-            struct stat telegramStat;
-            if (wq_stat([groupRoot stringByAppendingPathComponent:@"telegram-data"], &telegramStat) &&
-                S_ISDIR(telegramStat.st_mode))
-                identifier = @"group.ph.telegra.Telegraph";
-        }
-        if (identifier.length) {
-            if (![path isEqualToString:groupRoot] && path.lastPathComponent.length &&
-                ![path.lastPathComponent isEqualToString:groupRoot.lastPathComponent])
-                return [NSString stringWithFormat:@"%@ / %@", identifier, path.lastPathComponent];
-            return identifier;
-        }
-    }
-    NSString *current = path.lastPathComponent;
-    NSString *parent = path.stringByDeletingLastPathComponent.lastPathComponent;
-    if (parent.length && current.length && ![parent isEqualToString:@"/"])
-        return [NSString stringWithFormat:@"%@ / %@", parent, current];
-    return current.length ? current : path;
-}
-
 @implementation WQMFavoritesViewController {
     NSArray<NSString *> *_paths;
-    NSMutableDictionary<NSString *, NSString *> *_titles;
 }
 
 - (instancetype)init
@@ -760,7 +683,6 @@ static NSString *WQMFavoriteTitle(NSString *path)
     self.tableView.estimatedRowHeight = 74;
     self.tableView.contentInset = UIEdgeInsetsMake(12, 0, 12, 0);
     [self.tableView registerClass:WQMCardListCell.class forCellReuseIdentifier:@"favorite"];
-    _titles = [NSMutableDictionary new];
 }
 
 - (void)viewWillAppear:(BOOL)animated
@@ -768,22 +690,6 @@ static NSString *WQMFavoriteTitle(NSString *path)
     [super viewWillAppear:animated];
     _paths = [WQMExtraTools favoritePaths];
     [self.tableView reloadData];
-    // Titles that need a container identifier resolve in the background;
-    // until one lands the row shows 上一级 / 当前名.
-    NSMutableArray<NSString *> *missing = [NSMutableArray new];
-    for (NSString *path in _paths) if (!_titles[path]) [missing addObject:path];
-    if (!missing.count) return;
-    __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSMutableDictionary<NSString *, NSString *> *resolved = [NSMutableDictionary new];
-        for (NSString *path in missing) resolved[path] = WQMFavoriteTitle(path);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            __strong typeof(weakSelf) self = weakSelf;
-            if (!self) return;
-            [self->_titles addEntriesFromDictionary:resolved];
-            [self.tableView reloadData];
-        });
-    });
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
@@ -797,6 +703,8 @@ static NSString *WQMFavoriteTitle(NSString *path)
     WQMCardListCell *cell = [tableView dequeueReusableCellWithIdentifier:@"favorite"
                                                             forIndexPath:indexPath];
     // The card leaves its own margin on every side; no chevron.
+    // Corner radius matches the file list cards (16, not the shared 30).
+    cell.cardView.layer.cornerRadius = 16;
     [cell setAccessorySymbol:nil];
     cell.subtitleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightRegular];
     if (!_paths.count) {
@@ -804,22 +712,17 @@ static NSString *WQMFavoriteTitle(NSString *path)
                     subtitle:WQML(@"FAVORITE_PATHS_EMPTY_DETAIL",
                         @"在文件列表的路径行点星标，或长按文件收藏。")
                        image:[UIImage systemImageNamed:@"star"]];
+        cell.titleLabel.hidden = NO;
         cell.iconView.tintColor = WQMTheme.textSecondaryColor;
         return cell;
     }
     NSString *path = _paths[(NSUInteger)indexPath.row];
     BOOL isDirectory = NO;
     [NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&isDirectory];
-    NSString *title = _titles[path];
-    if (!title.length) {
-        NSString *current = path.lastPathComponent;
-        NSString *parent = path.stringByDeletingLastPathComponent.lastPathComponent;
-        title = parent.length && current.length && ![parent isEqualToString:@"/"]
-            ? [NSString stringWithFormat:@"%@ / %@", parent, current]
-            : (current.length ? current : path);
-    }
-    [cell configureTitle:title subtitle:path
+    // Only the full path shows; no large title line above it.
+    [cell configureTitle:nil subtitle:path
                    image:[UIImage systemImageNamed:isDirectory ? @"folder.fill" : @"doc.fill"]];
+    cell.titleLabel.hidden = YES;
     cell.iconView.tintColor = isDirectory ? UIColor.systemBlueColor
                                            : WQMTheme.textSecondaryColor;
     return cell;
@@ -836,13 +739,13 @@ static NSString *WQMFavoriteTitle(NSString *path)
     if (!exists) {
         // The container may just not be granted yet; browsing asks for it.
         WQMSpaceLensViewController *lens = [[WQMSpaceLensViewController alloc]
-            initWithPath:path title:_titles[path] ?: path.lastPathComponent];
+            initWithPath:path title:path.lastPathComponent];
         [self.navigationController pushViewController:lens animated:YES];
         return;
     }
     if (isDirectory) {
         WQMSpaceLensViewController *lens = [[WQMSpaceLensViewController alloc]
-            initWithPath:path title:_titles[path] ?: path.lastPathComponent];
+            initWithPath:path title:path.lastPathComponent];
         [self.navigationController pushViewController:lens animated:YES];
     } else {
         WQMFilePreviewViewController *preview = [[WQMFilePreviewViewController alloc]
@@ -866,7 +769,6 @@ static NSString *WQMFavoriteTitle(NSString *path)
         [WQMExtraTools removeFavoritePath:path];
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
-        [self->_titles removeObjectForKey:path];
         self->_paths = [WQMExtraTools favoritePaths];
         [self.tableView reloadData];
     }];
@@ -1109,8 +1011,6 @@ static id WQMMutablePlistCopy(id object)
     cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
     cell.textLabel.numberOfLines = 0;
     NSString *detail;
-    BOOL container = [value isKindOfClass:NSDictionary.class] ||
-                     [value isKindOfClass:NSArray.class];
     if ([value isKindOfClass:NSDictionary.class])
         detail = [NSString stringWithFormat:@"{%lu}", (unsigned long)[value count]];
     else if ([value isKindOfClass:NSArray.class])
@@ -1124,8 +1024,7 @@ static id WQMMutablePlistCopy(id object)
                                                              weight:UIFontWeightRegular];
     cell.detailTextLabel.textColor = WQMTheme.textSecondaryColor;
     cell.detailTextLabel.numberOfLines = 0;
-    cell.accessoryType = container ? UITableViewCellAccessoryDisclosureIndicator
-                                   : UITableViewCellAccessoryNone;
+    cell.accessoryType = UITableViewCellAccessoryNone;
     return cell;
 }
 

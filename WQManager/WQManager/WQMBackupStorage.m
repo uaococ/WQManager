@@ -14,12 +14,6 @@ static BOOL WQMIsDirectory(NSString *path)
     return lstat(path.fileSystemRepresentation, &info) == 0 && S_ISDIR(info.st_mode);
 }
 
-static BOOL WQMIsLibrary(NSString *path)
-{
-    return WQMIsDirectory(path) &&
-        [NSFileManager.defaultManager fileExistsAtPath:[path stringByAppendingPathComponent:kWQMLibraryMarker]];
-}
-
 /// A relative path that stays inside its folder.
 static BOOL WQMRelativeValid(NSString *relative)
 {

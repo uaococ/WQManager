@@ -252,7 +252,7 @@
                         [NSString stringWithFormat:@"%@\n%@", WQMFormatBytes(file.bytes), file.relativePath],
                         noAccess)
                        image:noAccess ? WQMNoAccessLockImage() : nil];
-        [cell setAccessorySymbol:@"chevron.right"];
+        [cell setAccessorySymbol:nil];
     } else {
         [cell configureTitle:_loading ? WQML(@"FILE_SCANNING", @"正在读取文件索引…") : WQML(@"FILE_NO_RESULTS", @"没有匹配的文件或差异")
                     subtitle:nil image:nil];

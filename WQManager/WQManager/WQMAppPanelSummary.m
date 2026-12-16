@@ -8,24 +8,6 @@
 #import "WQMScanHistory.h"
 #import "WQMTrashStore.h"
 
-static NSString *WQMAppPanelRelativeDay(NSDate *date)
-{
-    if (!date) return @"";
-    NSCalendar *calendar = NSCalendar.currentCalendar;
-    if ([calendar isDateInToday:date]) return WQML(@"TODAY", @"今天");
-    if ([calendar isDateInYesterday:date]) return WQML(@"YESTERDAY", @"昨天");
-    NSDateComponents *days = [calendar components:NSCalendarUnitDay
-                                          fromDate:date
-                                            toDate:NSDate.date
-                                           options:0];
-    if (days.day > 0 && days.day < 30) {
-        return [NSString stringWithFormat:WQML(@"DAYS_AGO", @"%ld 天前"), (long)days.day];
-    }
-    NSDateFormatter *formatter = [NSDateFormatter new];
-    formatter.dateFormat = WQML(@"DATE_MONTH_DAY_FORMAT", @"M月d日");
-    return [formatter stringFromDate:date];
-}
-
 @implementation WQMAppPanelSummary
 
 - (NSString *)dataLine
