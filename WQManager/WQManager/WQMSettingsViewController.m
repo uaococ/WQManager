@@ -682,8 +682,7 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
     UIBarButtonItem *titleItem = [[UIBarButtonItem alloc] initWithCustomView:title];
     titleItem.hidesSharedBackground = YES;
     item.leftBarButtonItem = titleItem;
-    // The pages pushed from here keep the plain title in their back button.
-    item.backButtonTitle = self.title;
+    item.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
 
     UINavigationBarAppearance *appearance = [UINavigationBarAppearance new];
     [appearance configureWithTransparentBackground];
