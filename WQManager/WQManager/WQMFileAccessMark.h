@@ -2,8 +2,8 @@
 //  WQMFileAccessMark.h
 //  WQManager
 //
-//  The shared "no access" mark for file and folder rows: greyed, a lock
-//  icon, and 无访问权限 in the subtitle. Every list decides access the same
+//  The shared "no access" mark for file and folder rows: greyed, and
+//  无访问权限 in the subtitle, no icon. Every list decides access the
 //  way so a row is never marked in one place and plain in another.
 //
 
@@ -63,24 +63,12 @@ static inline NSString *WQMSubtitleWithNoAccess(NSString *_Nullable subtitle, BO
                            : WQMNoAccessText();
 }
 
-/// The lock shown on a marked row.
-static inline UIImage *_Nullable WQMNoAccessLockImage(void)
-{
-    return [UIImage systemImageNamed:@"lock.fill"];
-}
-
-/// 只读 wording and the crossed-out pencil shown on a read-only row.
-/// The lock already means 无访问权限 (cannot even read); read-only can
-/// be opened and read, just not edited, so it gets its own mark and
-/// the title is not greyed.
+/// 只读 wording for a read-only row. 无访问权限 means cannot even
+/// read; read-only can be opened and read, just not edited, so it
+/// gets its own wording and the title is not greyed.
 static inline NSString *WQMReadOnlyText(void)
 {
     return WQML(@"FILE_READ_ONLY", @"只读");
-}
-
-static inline UIImage *_Nullable WQMReadOnlyImage(void)
-{
-    return [UIImage systemImageNamed:@"pencil.slash"];
 }
 
 /// `subtitle` with the access mark appended: 无访问权限 wins over 只读.

@@ -179,7 +179,6 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
     UIStackView *_ownersRow;
     UILabel *_sizeLabel;
     UILabel *_noAccessLabel;
-    UIImageView *_lockView;
     UIImageView *_chevron;
 }
 
@@ -232,15 +231,8 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
         [_chevron setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [_chevron setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 
-        _lockView = [[UIImageView alloc] initWithImage:WQMNoAccessLockImage()];
-        _lockView.tintColor = UIColor.secondaryLabelColor;
-        _lockView.contentMode = UIViewContentModeScaleAspectFit;
-        _lockView.hidden = YES;
-        [_lockView.widthAnchor constraintEqualToConstant:14].active = YES;
-        [_lockView setContentHuggingPriority:UILayoutPriorityRequired
-                                     forAxis:UILayoutConstraintAxisHorizontal];
         UIStackView *stack = [[UIStackView alloc]
-            initWithArrangedSubviews:@[texts, _sizeLabel, _lockView, _chevron]];
+            initWithArrangedSubviews:@[texts, _sizeLabel, _chevron]];
         stack.spacing = 10;
         stack.alignment = UIStackViewAlignmentCenter;
         stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -279,7 +271,6 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
     _chevron.hidden = !readable;
     // Probed and unreadable: greyed, with the lock. Unprobed rows are
     // not marked: not yet known is not refused.
-    _lockView.hidden = !noAccess;
     _noAccessLabel.hidden = !noAccess;
     _titleLabel.textColor = noAccess ? UIColor.secondaryLabelColor : UIColor.labelColor;
     _sizeLabel.textColor = noAccess ? UIColor.secondaryLabelColor : UIColor.labelColor;

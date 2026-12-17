@@ -110,7 +110,6 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
 @property (nonatomic, strong) UIImageView *iconView;
 @property (nonatomic, strong) UILabel *nameLabel;
 @property (nonatomic, strong) UILabel *detailLabel;
-@property (nonatomic, strong) UIImageView *lockView;
 @end
 
 @implementation WQMTrashCell
@@ -157,13 +156,8 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
         [texts setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
                                                forAxis:UILayoutConstraintAxisHorizontal];
 
-        _lockView = [[UIImageView alloc] initWithImage:WQMNoAccessLockImage()];
-        _lockView.tintColor = WQMTheme.textSecondaryColor;
-        _lockView.contentMode = UIViewContentModeScaleAspectFit;
-        _lockView.translatesAutoresizingMaskIntoConstraints = NO;
-        _lockView.hidden = YES;
 
-        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_iconView, texts, _lockView]];
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_iconView, texts]];
         row.axis = UILayoutConstraintAxisHorizontal;
         row.alignment = UIStackViewAlignmentCenter;
         row.spacing = 12;
@@ -368,8 +362,6 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
     cell.iconView.tintColor = noAccess ? WQMTheme.textSecondaryColor
         : item.directory ? [UIColor colorWithRed:0.16 green:0.62 blue:1.0 alpha:1.0]
         : WQMTheme.textSecondaryColor;
-    cell.lockView.image = noAccess ? WQMNoAccessLockImage() : WQMReadOnlyImage();
-    cell.lockView.hidden = !noAccess && !readOnly;
     cell.accessibilityIdentifier = [NSString stringWithFormat:@"trash.item.%ld.0",
                                      (long)indexPath.row];
     return cell;

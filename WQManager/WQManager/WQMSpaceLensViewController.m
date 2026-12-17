@@ -81,7 +81,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *subtitleLabel;
 @property (nonatomic, strong) UIImageView *chevronView;
-@property (nonatomic, strong) UIImageView *lockView;
 @property (nonatomic, strong) UIImageView *checkView;
 @property (nonatomic) BOOL showsDisclosure;
 - (void)configureTitle:(NSString *)title subtitle:(NSString *)subtitle
@@ -89,9 +88,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 - (void)setPicking:(BOOL)picking picked:(BOOL)picked;
 @end
 
-@implementation WQMLensCell {
-    NSLayoutConstraint *_lockWidth;
-}
+@implementation WQMLensCell
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier
 {
@@ -137,14 +134,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     _chevronView.tintColor = WQMTheme.separatorColor;
     [_card addSubview:_chevronView];
 
-    _lockView = [UIImageView new];
-    _lockView.translatesAutoresizingMaskIntoConstraints = NO;
-    _lockView.contentMode = UIViewContentModeScaleAspectFit;
-    _lockView.image = WQMNoAccessLockImage();
-    _lockView.tintColor = WQMTheme.textSecondaryColor;
-    _lockView.hidden = YES;
-    [_card addSubview:_lockView];
-
     _checkView = [UIImageView new];
     _checkView.translatesAutoresizingMaskIntoConstraints = NO;
     _checkView.contentMode = UIViewContentModeScaleAspectFit;
@@ -166,17 +155,12 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 
         [_titleLabel.leadingAnchor constraintEqualToAnchor:_iconView.trailingAnchor constant:12],
         [_titleLabel.topAnchor constraintEqualToAnchor:_card.topAnchor constant:12],
-        [_titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_lockView.leadingAnchor constant:-8],
+        [_titleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_chevronView.leadingAnchor constant:-8],
 
         [_subtitleLabel.leadingAnchor constraintEqualToAnchor:_titleLabel.leadingAnchor],
         [_subtitleLabel.topAnchor constraintEqualToAnchor:_titleLabel.bottomAnchor constant:2],
-        [_subtitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_lockView.leadingAnchor constant:-8],
+        [_subtitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_chevronView.leadingAnchor constant:-8],
         [_subtitleLabel.bottomAnchor constraintEqualToAnchor:_card.bottomAnchor constant:-12],
-
-        [_lockView.trailingAnchor constraintEqualToAnchor:_chevronView.leadingAnchor constant:-6],
-        [_lockView.centerYAnchor constraintEqualToAnchor:_card.centerYAnchor],
-        (_lockWidth = [_lockView.widthAnchor constraintEqualToConstant:0]),
-        [_lockView.heightAnchor constraintEqualToConstant:14],
 
         [_chevronView.trailingAnchor constraintEqualToAnchor:_card.trailingAnchor constant:-14],
         [_chevronView.centerYAnchor constraintEqualToAnchor:_card.centerYAnchor],
@@ -196,12 +180,10 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 {
     self.titleLabel.text = title;
     self.subtitleLabel.text = WQMSubtitleWithAccessMark(subtitle, noAccess, readOnly);
-    // No access: greyed, with the lock; read-only: crossed pencil, title
-    // stays normal. A reused cell gets its colours back.
+    // No access: greyed title; read-only: title stays normal. The
+    // wording in the subtitle carries both marks, no icon. A reused
+    // cell gets its colours back.
     self.titleLabel.textColor = noAccess ? WQMTheme.textSecondaryColor : WQMTheme.textPrimaryColor;
-    self.lockView.image = noAccess ? WQMNoAccessLockImage() : WQMReadOnlyImage();
-    self.lockView.hidden = !noAccess && !readOnly;
-    _lockWidth.constant = (noAccess || readOnly) ? 14 : 0;
     self.iconView.image = [UIImage systemImageNamed:WQMFileSymbolName(title, directory)];
     self.iconView.tintColor = noAccess ? WQMTheme.textSecondaryColor
         : WQMFileTint(title, directory);

@@ -81,7 +81,6 @@ static const NSUInteger WQMLargeFileLimit = 50;
     UIImageView *_iconView;
     UILabel *_nameLabel;
     UILabel *_detailLabel;
-    UIImageView *_lockView;
     UIImageView *_checkView;
     UILabel *_sizeLabel;
 }
@@ -127,13 +126,6 @@ static const NSUInteger WQMLargeFileLimit = 50;
         [texts setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
                                                forAxis:UILayoutConstraintAxisHorizontal];
 
-        _lockView = [[UIImageView alloc] initWithImage:WQMNoAccessLockImage()];
-        _lockView.tintColor = WQMTheme.textSecondaryColor;
-        _lockView.contentMode = UIViewContentModeScaleAspectFit;
-        _lockView.translatesAutoresizingMaskIntoConstraints = NO;
-        _lockView.hidden = YES;
-        [_lockView setContentHuggingPriority:UILayoutPriorityRequired
-                                     forAxis:UILayoutConstraintAxisHorizontal];
 
         _checkView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"circle"]];
         _checkView.tintColor = WQMTheme.textSecondaryColor;
@@ -153,7 +145,7 @@ static const NSUInteger WQMLargeFileLimit = 50;
                                                     forAxis:UILayoutConstraintAxisHorizontal];
 
         UIStackView *row = [[UIStackView alloc]
-            initWithArrangedSubviews:@[_iconView, texts, _lockView, _checkView, _sizeLabel]];
+            initWithArrangedSubviews:@[_iconView, texts, _checkView, _sizeLabel]];
         row.axis = UILayoutConstraintAxisHorizontal;
         row.alignment = UIStackViewAlignmentCenter;
         row.spacing = 12;
@@ -196,8 +188,6 @@ static const NSUInteger WQMLargeFileLimit = 50;
             attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:12.5],
                          NSForegroundColorAttributeName: WQMTheme.textSecondaryColor}];
     _iconView.tintColor = WQMTheme.textSecondaryColor;
-    _lockView.image = noAccess ? WQMNoAccessLockImage() : WQMReadOnlyImage();
-    _lockView.hidden = !noAccess && !readOnly;
     _sizeLabel.text = WQMFormatBytes(file.bytes);
     self.accessibilityLabel = _nameLabel.text;
     self.accessibilityValue = [NSString stringWithFormat:@"%@，%@",

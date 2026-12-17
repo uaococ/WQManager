@@ -10,7 +10,6 @@
 @implementation WQMCleanerOptionControl {
     UILabel *_name;
     UILabel *_path;
-    UIImageView *_lockView;
     UILabel *_size;
 }
 
@@ -43,15 +42,8 @@
         UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[_name, _path]];
         texts.axis = UILayoutConstraintAxisVertical;
         texts.spacing = 1;
-        _lockView = [[UIImageView alloc] initWithImage:WQMNoAccessLockImage()];
-        _lockView.tintColor = UIColor.secondaryLabelColor;
-        _lockView.contentMode = UIViewContentModeScaleAspectFit;
-        _lockView.hidden = YES;
-        [_lockView.widthAnchor constraintEqualToConstant:14].active = YES;
-        [_lockView setContentHuggingPriority:UILayoutPriorityRequired
-                                     forAxis:UILayoutConstraintAxisHorizontal];
         UIStackView *row = [[UIStackView alloc]
-            initWithArrangedSubviews:@[_check, texts, _lockView, _size]];
+            initWithArrangedSubviews:@[_check, texts, _size]];
         row.spacing = 10;
         row.alignment = UIStackViewAlignmentCenter;
         row.userInteractionEnabled = NO;
@@ -76,9 +68,8 @@
     _target = target;
     _name.text = WQMCleanTargetName(target);
     // A place the scan could not read fully is marked like any other
-    // no-access row: greyed, lock, and the wording in the subtitle.
+    // no-access row: greyed, with the wording in the subtitle.
     _name.textColor = target.limited ? UIColor.secondaryLabelColor : UIColor.labelColor;
-    _lockView.hidden = !target.limited;
     _path.text = WQMSubtitleWithNoAccess(target.relativePath, target.limited);
     _size.text = target.bytesKnown ? WQMFormatBytes(target.bytes) : WQML(@"UNKNOWN", @"未知");
     _check.state = target.selected ? WQMCleanCheckOn : WQMCleanCheckOff;
@@ -453,7 +444,6 @@
 @implementation WQMCleanerLimitedCell {
     UIView *_box;
     UIStackView *_icons;
-    UIImageView *_lockView;
     UILabel *_label;
 }
 
@@ -475,18 +465,12 @@
         _label = [UILabel new];
         _label.numberOfLines = 0;
         _label.lineBreakMode = NSLineBreakByCharWrapping;
-        _lockView = [[UIImageView alloc] initWithImage:WQMNoAccessLockImage()];
-        _lockView.tintColor = UIColor.secondaryLabelColor;
-        _lockView.contentMode = UIViewContentModeScaleAspectFit;
-        [_lockView.widthAnchor constraintEqualToConstant:14].active = YES;
-        [_lockView setContentHuggingPriority:UILayoutPriorityRequired
-                                     forAxis:UILayoutConstraintAxisHorizontal];
         UIImageView *chevron = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"
             withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold]]];
         chevron.tintColor = UIColor.tertiaryLabelColor;
         [chevron setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         UIStackView *row = [[UIStackView alloc]
-            initWithArrangedSubviews:@[_icons, _lockView, _label, chevron]];
+            initWithArrangedSubviews:@[_icons, _label, chevron]];
         row.spacing = 10;
         row.alignment = UIStackViewAlignmentCenter;
         row.translatesAutoresizingMaskIntoConstraints = NO;

@@ -615,10 +615,7 @@ static NSString *const kWQMLibraryFolderName = @"Library";
             subtitle = WQMSubtitleWithNoAccess([row[@"Limited"] boolValue]
                 ? [NSString stringWithFormat:@"%@ · %@", size, WQML(@"DIR_USAGE_LIMITED", @"部分内容读取不完整")]
                 : size, noAccess);
-            if (noAccess) {
-                image = WQMNoAccessLockImage();
-                titleSecondary = YES;
-            }
+            if (noAccess) titleSecondary = YES;
             accessory = @"chevron.right";
             cell.accessibilityIdentifier = [NSString stringWithFormat:@"directory.usage.row.%ld", (long)indexPath.row];
         }

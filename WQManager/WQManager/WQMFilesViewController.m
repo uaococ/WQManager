@@ -262,8 +262,7 @@
                     subtitle:WQMSubtitleWithAccessMark(
                         [NSString stringWithFormat:@"%@\n%@", WQMFormatBytes(file.bytes), file.relativePath],
                         noAccess, readOnly)
-                       image:noAccess ? WQMNoAccessLockImage()
-                           : readOnly ? WQMReadOnlyImage() : nil];
+                       image:nil];
         [cell setAccessorySymbol:nil];
     } else {
         [cell configureTitle:_loading ? WQML(@"FILE_SCANNING", @"正在读取文件索引…") : WQML(@"FILE_NO_RESULTS", @"没有匹配的文件或差异")

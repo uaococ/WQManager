@@ -157,14 +157,13 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 @end
 
 @implementation WQMSearchResultCell {
+    UIView *_card;
     UIView *_tile;
     UILabel *_tileLabel;
     UILabel *_nameLabel;
     WQMBackupIconDisc *_appIcon;
     UILabel *_metaLabel;
-    UIImageView *_lockView;
     UIImageView *_checkView;
-    UILabel *_sizeLabel;
 }
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier
@@ -172,9 +171,16 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
     if (self) {
         self.backgroundColor = UIColor.clearColor;
-        UIView *selected = [UIView new];
-        selected.backgroundColor = WQMSoftFillColor();
-        self.selectedBackgroundView = selected;
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        // One card per result, separated like the file browser's
+        // cards (surface, radius 16, 3pt above and below), instead
+        // of a joined list with hairlines.
+        _card = [UIView new];
+        _card.translatesAutoresizingMaskIntoConstraints = NO;
+        _card.backgroundColor = [WQMTheme.surfaceColor colorWithAlphaComponent:0.75];
+        _card.layer.cornerRadius = 16;
+        _card.layer.cornerCurve = kCACornerCurveContinuous;
+        [self.contentView addSubview:_card];
 
         _tile = [UIView new];
         _tile.layer.cornerRadius = 12;
@@ -212,20 +218,6 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
         texts.spacing = 3;
         texts.alignment = UIStackViewAlignmentLeading;
 
-        _sizeLabel = [UILabel new];
-        _sizeLabel.font = WQMMotionTabularFont(WQMScaledFont(13, UIFontWeightRegular, UIFontTextStyleFootnote, 22));
-        _sizeLabel.textColor = UIColor.secondaryLabelColor;
-        [_sizeLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        [_sizeLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-
-        _lockView = [[UIImageView alloc] initWithImage:WQMNoAccessLockImage()];
-        _lockView.tintColor = UIColor.secondaryLabelColor;
-        _lockView.contentMode = UIViewContentModeScaleAspectFit;
-        _lockView.hidden = YES;
-        [_lockView.widthAnchor constraintEqualToConstant:14].active = YES;
-        [_lockView setContentHuggingPriority:UILayoutPriorityRequired
-                                     forAxis:UILayoutConstraintAxisHorizontal];
-
         _checkView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"circle"]];
         _checkView.tintColor = UIColor.secondaryLabelColor;
         _checkView.contentMode = UIViewContentModeScaleAspectFit;
@@ -237,17 +229,14 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
         [_checkView setContentCompressionResistancePriority:UILayoutPriorityRequired
                                                     forAxis:UILayoutConstraintAxisHorizontal];
 
+        // File tile, then name over size/app/folder, and the
+        // multi-select check at the far right, like the file list.
         UIStackView *row = [[UIStackView alloc]
-            initWithArrangedSubviews:@[_tile, texts, _lockView, _checkView, _sizeLabel]];
+            initWithArrangedSubviews:@[_tile, texts, _checkView]];
         row.spacing = 12;
         row.alignment = UIStackViewAlignmentCenter;
         row.translatesAutoresizingMaskIntoConstraints = NO;
-        [self.contentView addSubview:row];
-
-        UIView *hairline = [UIView new];
-        hairline.backgroundColor = WQMHairlineColor();
-        hairline.translatesAutoresizingMaskIntoConstraints = NO;
-        [self.contentView addSubview:hairline];
+        [_card addSubview:row];
 
         [NSLayoutConstraint activateConstraints:@[
             [_tile.widthAnchor constraintEqualToConstant:46],
@@ -255,14 +244,14 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
             [_tileLabel.leadingAnchor constraintEqualToAnchor:_tile.leadingAnchor constant:3],
             [_tileLabel.trailingAnchor constraintEqualToAnchor:_tile.trailingAnchor constant:-3],
             [_tileLabel.centerYAnchor constraintEqualToAnchor:_tile.centerYAnchor],
-            [row.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:10],
-            [row.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-10],
-            [row.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:20],
-            [row.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-20],
-            [hairline.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:20],
-            [hairline.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-20],
-            [hairline.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor],
-            [hairline.heightAnchor constraintEqualToConstant:1],
+            [_card.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:3],
+            [_card.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-3],
+            [_card.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
+            [_card.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
+            [row.topAnchor constraintEqualToAnchor:_card.topAnchor constant:10],
+            [row.bottomAnchor constraintEqualToAnchor:_card.bottomAnchor constant:-10],
+            [row.leadingAnchor constraintEqualToAnchor:_card.leadingAnchor constant:16],
+            [row.trailingAnchor constraintEqualToAnchor:_card.trailingAnchor constant:-14],
         ]];
     }
     return self;
@@ -275,12 +264,10 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     if (extension.length > 4) extension = [extension substringToIndex:4];
     _tileLabel.text = extension.length ? extension : @"FILE";
     _tile.backgroundColor = WQMSearchCategoryColor(file.category);
-    // No access: greyed, with the lock; a reused cell gets its colours back.
+    // No access: greyed; the wording in the meta line carries the
+    // mark, no icon. A reused cell gets its colours back.
     _tile.alpha = noAccess ? 0.45 : 1;
-    _lockView.image = noAccess ? WQMNoAccessLockImage() : WQMReadOnlyImage();
-    _lockView.hidden = !noAccess && !readOnly;
     _nameLabel.textColor = noAccess ? UIColor.secondaryLabelColor : UIColor.labelColor;
-    _sizeLabel.textColor = UIColor.secondaryLabelColor;
 
     // Every occurrence of the search words in the name, whatever the case.
     NSMutableAttributedString *title = [[NSMutableAttributedString alloc] initWithString:name ?: @""];
@@ -300,11 +287,13 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 
     [_appIcon setBundleIdentifier:file.bundleIdentifier displayName:file.appName];
     NSString *folder = file.relativePath.stringByDeletingLastPathComponent;
+    // Below the name: size first, then app and folder.
+    NSString *size = WQMFormatBytes(file.bytes);
     _metaLabel.text = WQMSubtitleWithAccessMark(folder.length
-        ? [NSString stringWithFormat:@"%@ · %@", file.appName, folder] : file.appName, noAccess, readOnly);
-    _sizeLabel.text = WQMFormatBytes(file.bytes);
+        ? [NSString stringWithFormat:@"%@ · %@ · %@", size, file.appName, folder]
+        : [NSString stringWithFormat:@"%@ · %@", size, file.appName], noAccess, readOnly);
     self.accessibilityLabel = name;
-    self.accessibilityValue = [NSString stringWithFormat:@"%@，%@，%@", _sizeLabel.text, file.appName, file.relativePath];
+    self.accessibilityValue = [NSString stringWithFormat:@"%@，%@，%@", size, file.appName, file.relativePath];
     self.accessibilityTraits = UIAccessibilityTraitButton;
 }
 
@@ -461,13 +450,16 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     [super viewDidLoad];
     self.title = WQML(@"GLOBAL_SEARCH_PAGE_TITLE", @"搜索文件");
     WQMInstallLeadingTitle(self);
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
-    self.tableView.backgroundColor = UIColor.systemBackgroundColor;
+    // Canvas background like the file browser, so the white cards
+    // and the raised action bar stand out instead of blending into
+    // a white page.
+    self.view.backgroundColor = WQMTheme.canvasColor;
+    self.tableView.backgroundColor = UIColor.clearColor;
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 68;
+    self.tableView.estimatedRowHeight = 72;
     self.tableView.sectionHeaderTopPadding = 0;
-    self.tableView.contentInset = UIEdgeInsetsMake(0, 0, 82, 0);
+    self.tableView.contentInset = UIEdgeInsetsMake(9, 0, 82, 0);
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     self.tableView.accessibilityIdentifier = @"global-search.table";
     [self.tableView registerClass:WQMSearchResultCell.class forCellReuseIdentifier:@"global-search"];
@@ -562,11 +554,19 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     _actionBar.backgroundColor = WQMTheme.raisedSurfaceColor;
     _actionBar.layer.cornerRadius = 18;
     _actionBar.layer.cornerCurve = kCACornerCurveContinuous;
+    // Raised surface on a light page is nearly white on white: give
+    // the bar an edge and a shadow so it reads as a floating bar.
+    _actionBar.layer.borderWidth = 1;
+    _actionBar.layer.borderColor = WQMTheme.separatorColor.CGColor;
+    _actionBar.layer.shadowColor = UIColor.blackColor.CGColor;
+    _actionBar.layer.shadowOpacity = 0.14;
+    _actionBar.layer.shadowRadius = 12;
+    _actionBar.layer.shadowOffset = CGSizeMake(0, 4);
     _actionBar.hidden = YES;
 
     _actionLabel = [UILabel new];
     _actionLabel.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
-    _actionLabel.textColor = UIColor.secondaryLabelColor;
+    _actionLabel.textColor = WQMTheme.textPrimaryColor;
     _actionLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
     _copyButton = [self actionBarButton:@"doc.on.doc" label:WQML(@"BROWSER_COPY", @"复制")
@@ -623,6 +623,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+    button.tintColor = WQMTheme.textPrimaryColor;
     button.accessibilityLabel = label;
     button.translatesAutoresizingMaskIntoConstraints = NO;
     button.enabled = NO;
