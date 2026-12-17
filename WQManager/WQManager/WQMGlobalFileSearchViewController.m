@@ -424,8 +424,9 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     /// re-sort or refresh cannot shift the selection onto other rows.
     BOOL _picking;
     NSMutableSet<NSString *> *_pickedPaths;
-    UIBarButtonItem *_selectItem;
+    UIButton *_selectButton;
     UIView *_actionBar;
+    NSLayoutConstraint *_actionBarBottom;
     UILabel *_actionLabel;
     UIButton *_copyButton;
     UIButton *_cutButton;
@@ -471,13 +472,23 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     self.tableView.accessibilityIdentifier = @"global-search.table";
     [self.tableView registerClass:WQMSearchResultCell.class forCellReuseIdentifier:@"global-search"];
     [self.tableView registerClass:WQMSearchEmptyCell.class forCellReuseIdentifier:@"global-search.blank"];
-    _selectItem = [[UIBarButtonItem alloc] initWithTitle:WQML(@"LENS_SELECT", @"选择")
-                                                   style:UIBarButtonItemStylePlain
-                                                  target:self
-                                                  action:@selector(togglePicking)];
-    _selectItem.accessibilityIdentifier = @"global-search.select";
-    _selectItem.enabled = NO;
-    self.navigationItem.rightBarButtonItem = _selectItem;
+    // Same checkmark button as the file browser's multi-select, turning
+    // into 完成 while picking; never the 选择 text.
+    _selectButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    _selectButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [_selectButton setImage:[UIImage systemImageNamed:@"checkmark.circle"]
+                   forState:UIControlStateNormal];
+    _selectButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    _selectButton.tintColor = WQMTheme.textPrimaryColor;
+    _selectButton.accessibilityLabel = WQML(@"LENS_SELECT", @"选择");
+    _selectButton.accessibilityIdentifier = @"global-search.select";
+    [_selectButton addTarget:self action:@selector(togglePicking)
+            forControlEvents:UIControlEventTouchUpInside];
+    [_selectButton.heightAnchor constraintEqualToConstant:40].active = YES;
+    [_selectButton.widthAnchor constraintGreaterThanOrEqualToConstant:32].active = YES;
+    _selectButton.enabled = NO;
+    self.navigationItem.rightBarButtonItem =
+        [[UIBarButtonItem alloc] initWithCustomView:_selectButton];
     [self buildHeader];
     [self buildActionBar];
     self.refreshControl = [UIRefreshControl new];
@@ -499,9 +510,27 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     }
 }
 
+- (void)viewSafeAreaInsetsDidChange
+{
+    [super viewSafeAreaInsetsDidChange];
+    [self updateActionBarPosition];
+}
+
+/// The table frame runs under the floating tab bar, so the bar sits
+/// above the safe area's bottom edge, like the file browser's bar
+/// (safeArea bottom - 8), never at the table frame's bottom.
+- (void)updateActionBarPosition
+{
+    _actionBarBottom.constant = -(self.tableView.safeAreaInsets.bottom + 8);
+}
+
 - (void)viewDidLayoutSubviews
 {
     [super viewDidLayoutSubviews];
+    if (_actionBar && !_actionBar.hidden &&
+        self.tableView.subviews.lastObject != _actionBar) {
+        [self.tableView bringSubviewToFront:_actionBar];
+    }
     // The header only changes height with the text size, so the field keeps the keyboard while typing.
     CGFloat width = self.tableView.bounds.size.width;
     if (!_header || width <= 0) return;
@@ -557,10 +586,14 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     [_actionBar addSubview:_exportButton];
     [_actionBar addSubview:_deleteButton];
     UILayoutGuide *frame = self.tableView.frameLayoutGuide;
+    // Above the floating tab bar, matching the file browser's bar
+    // position; the constant is kept current in updateActionBarPosition.
+    _actionBarBottom = [_actionBar.bottomAnchor constraintEqualToAnchor:frame.bottomAnchor
+                                                                constant:-8];
     [NSLayoutConstraint activateConstraints:@[
         [_actionBar.leadingAnchor constraintEqualToAnchor:frame.leadingAnchor constant:16],
         [_actionBar.trailingAnchor constraintEqualToAnchor:frame.trailingAnchor constant:-16],
-        [_actionBar.bottomAnchor constraintEqualToAnchor:frame.bottomAnchor constant:-8],
+        _actionBarBottom,
         [_actionBar.heightAnchor constraintEqualToConstant:48],
         [_actionLabel.leadingAnchor constraintEqualToAnchor:_actionBar.leadingAnchor constant:16],
         [_actionLabel.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor],
@@ -582,6 +615,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
         [_deleteButton.widthAnchor constraintEqualToConstant:34],
         [_deleteButton.heightAnchor constraintEqualToConstant:34],
     ]];
+    [self updateActionBarPosition];
     [self updateActionBar];
 }
 
@@ -606,7 +640,12 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 {
     _picking = picking;
     if (!picking) [_pickedPaths removeAllObjects];
-    _selectItem.title = picking ? WQML(@"LENS_DONE", @"完成") : WQML(@"LENS_SELECT", @"选择");
+    [_selectButton setTitle:picking ? WQML(@"LENS_DONE", @"完成") : nil
+                   forState:UIControlStateNormal];
+    [_selectButton setImage:picking ? nil : [UIImage systemImageNamed:@"checkmark.circle"]
+                   forState:UIControlStateNormal];
+    _selectButton.accessibilityLabel = picking ? WQML(@"LENS_DONE", @"完成")
+                                               : WQML(@"LENS_SELECT", @"选择");
     self.refreshControl.enabled = !picking;
     if (picking) [_searchField resignFirstResponder];
     [self updateActionBar];
@@ -633,7 +672,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 - (void)updateActionBar
 {
     _actionBar.hidden = !_picking;
-    _selectItem.enabled = _picking || (!_scanning && _visibleFiles.count > 0);
+    _selectButton.enabled = _picking || (!_scanning && _visibleFiles.count > 0);
     NSArray<WQMAuditFile *> *picked = [self pickedFiles];
     unsigned long long bytes = 0;
     BOOL cuttable = picked.count > 0;

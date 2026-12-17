@@ -308,8 +308,9 @@ static const NSUInteger WQMLargeFileLimit = 50;
     /// _largeFiles, so a rescan leaves picking first.
     BOOL _picking;
     NSMutableIndexSet *_picked;
-    UIBarButtonItem *_selectItem;
+    UIButton *_selectButton;
     UIView *_actionBar;
+    NSLayoutConstraint *_actionBarBottom;
     UILabel *_actionLabel;
     UIButton *_copyButton;
     UIButton *_cutButton;
@@ -351,14 +352,47 @@ static const NSUInteger WQMLargeFileLimit = 50;
     [WQMTheme styleRefreshControl:self.refreshControl];
     [self.refreshControl addTarget:self action:@selector(loadAudit) forControlEvents:UIControlEventValueChanged];
     _picked = [NSMutableIndexSet new];
-    _selectItem = [[UIBarButtonItem alloc] initWithTitle:WQML(@"LENS_SELECT", @"选择")
-                                                   style:UIBarButtonItemStylePlain
-                                                  target:self
-                                                  action:@selector(togglePicking)];
-    _selectItem.accessibilityIdentifier = @"audit.large.select";
-    self.navigationItem.rightBarButtonItem = _selectItem;
+    // Same checkmark button as the file browser's multi-select, turning
+    // into 完成 while picking; never the 选择 text.
+    _selectButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    _selectButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [_selectButton setImage:[UIImage systemImageNamed:@"checkmark.circle"]
+                   forState:UIControlStateNormal];
+    _selectButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    _selectButton.tintColor = WQMTheme.textPrimaryColor;
+    _selectButton.accessibilityLabel = WQML(@"LENS_SELECT", @"选择");
+    _selectButton.accessibilityIdentifier = @"audit.large.select";
+    [_selectButton addTarget:self action:@selector(togglePicking)
+            forControlEvents:UIControlEventTouchUpInside];
+    [_selectButton.heightAnchor constraintEqualToConstant:40].active = YES;
+    [_selectButton.widthAnchor constraintGreaterThanOrEqualToConstant:32].active = YES;
+    self.navigationItem.rightBarButtonItem =
+        [[UIBarButtonItem alloc] initWithCustomView:_selectButton];
     [self buildActionBar];
     [self loadAudit];
+}
+
+- (void)viewSafeAreaInsetsDidChange
+{
+    [super viewSafeAreaInsetsDidChange];
+    [self updateActionBarPosition];
+}
+
+/// The table frame runs under the floating tab bar, so the bar sits
+/// above the safe area's bottom edge, like the file browser's bar
+/// (safeArea bottom - 8), never at the table frame's bottom.
+- (void)updateActionBarPosition
+{
+    _actionBarBottom.constant = -(self.tableView.safeAreaInsets.bottom + 8);
+}
+
+- (void)viewDidLayoutSubviews
+{
+    [super viewDidLayoutSubviews];
+    if (_actionBar && !_actionBar.hidden &&
+        self.tableView.subviews.lastObject != _actionBar) {
+        [self.tableView bringSubviewToFront:_actionBar];
+    }
 }
 
 /// The multi-select bar, like the file browser's: 已选 N 项 · 大小 on the
@@ -395,10 +429,12 @@ static const NSUInteger WQMLargeFileLimit = 50;
     [_actionBar addSubview:_exportButton];
     [_actionBar addSubview:_deleteButton];
     UILayoutGuide *frame = self.tableView.frameLayoutGuide;
+    _actionBarBottom = [_actionBar.bottomAnchor constraintEqualToAnchor:frame.bottomAnchor
+                                                                constant:-8];
     [NSLayoutConstraint activateConstraints:@[
         [_actionBar.leadingAnchor constraintEqualToAnchor:frame.leadingAnchor constant:16],
         [_actionBar.trailingAnchor constraintEqualToAnchor:frame.trailingAnchor constant:-16],
-        [_actionBar.bottomAnchor constraintEqualToAnchor:frame.bottomAnchor constant:-8],
+        _actionBarBottom,
         [_actionBar.heightAnchor constraintEqualToConstant:48],
 
         [_actionLabel.leadingAnchor constraintEqualToAnchor:_actionBar.leadingAnchor constant:16],
@@ -425,6 +461,7 @@ static const NSUInteger WQMLargeFileLimit = 50;
         [_deleteButton.widthAnchor constraintEqualToConstant:34],
         [_deleteButton.heightAnchor constraintEqualToConstant:34],
     ]];
+    [self updateActionBarPosition];
     [self updateActionBar];
 }
 
@@ -448,7 +485,12 @@ static const NSUInteger WQMLargeFileLimit = 50;
 {
     _picking = picking;
     if (!picking) [_picked removeAllIndexes];
-    _selectItem.title = picking ? WQML(@"LENS_DONE", @"完成") : WQML(@"LENS_SELECT", @"选择");
+    [_selectButton setTitle:picking ? WQML(@"LENS_DONE", @"完成") : nil
+                   forState:UIControlStateNormal];
+    [_selectButton setImage:picking ? nil : [UIImage systemImageNamed:@"checkmark.circle"]
+                   forState:UIControlStateNormal];
+    _selectButton.accessibilityLabel = picking ? WQML(@"LENS_DONE", @"完成")
+                                               : WQML(@"LENS_SELECT", @"选择");
     self.refreshControl.enabled = !picking;
     self.tableView.contentInset = UIEdgeInsetsMake(12, 0, picking ? 64 : 24, 0);
     [self updateActionBar];

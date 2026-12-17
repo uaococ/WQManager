@@ -179,11 +179,16 @@ static const NSUInteger kWQMGoToPathSuggestionLimit = 100;
                 continue;
             }
             NSString *path = [parent stringByAppendingPathComponent:name];
+            // Plain lstat under the parent's borrow, never wq_stat: that
+            // retries a grant query per denied entry, so listing a whole
+            // folder (empty prefix after "/") could stall on entries that
+            // cannot be read. Unreadable entries are simply not shown.
             struct stat st;
-            if (!wq_stat(path, &st)) continue;
+            if (lstat(path.fileSystemRepresentation, &st) != 0) continue;
             BOOL directory = S_ISDIR(st.st_mode);
             if (!directory && !S_ISREG(st.st_mode)) continue;
-            [rows addObject:@{@"name": name, @"path": path, @"directory": @(directory)}];
+            [rows addObject:@{@"name": name, @"path": path, @"directory": @(directory),
+                              @"matchLength": @(prefix.length)}];
         }
         if (borrowed) wq_grant_release(parent);
         [rows sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
@@ -319,8 +324,28 @@ static const NSUInteger kWQMGoToPathSuggestionLimit = 100;
         content.image = [UIImage systemImageNamed:directory ? @"folder.fill" : @"doc.fill"];
         content.imageProperties.tintColor = directory ? UIColor.systemBlueColor
                                                       : UIColor.secondaryLabelColor;
-        content.text = row[@"name"];
-        content.secondaryText = row[@"path"];
+        // One line only: the full path, no short name above it. A long
+        // path may wrap to a second line. The typed prefix, matched at
+        // the start of the last component, is bold black.
+        NSString *path = row[@"path"];
+        NSString *name = row[@"name"];
+        NSUInteger matchLength = [row[@"matchLength"] unsignedIntegerValue];
+        NSMutableAttributedString *text = [[NSMutableAttributedString alloc]
+            initWithString:path attributes:@{
+                NSFontAttributeName: [UIFont monospacedSystemFontOfSize:11
+                                                                 weight:UIFontWeightRegular],
+                NSForegroundColorAttributeName: UIColor.secondaryLabelColor,
+            }];
+        if (matchLength && matchLength <= name.length && name.length <= path.length) {
+            [text addAttributes:@{
+                NSFontAttributeName: [UIFont monospacedSystemFontOfSize:11
+                                                                 weight:UIFontWeightBold],
+                NSForegroundColorAttributeName: UIColor.labelColor,
+            } range:NSMakeRange(path.length - name.length, matchLength)];
+        }
+        content.attributedText = text;
+        content.textProperties.numberOfLines = 2;
+        content.textProperties.lineBreakMode = NSLineBreakByTruncatingMiddle;
         cell.accessoryType = directory ? UITableViewCellAccessoryDisclosureIndicator
                                        : UITableViewCellAccessoryNone;
     } else {
@@ -343,7 +368,9 @@ static const NSUInteger kWQMGoToPathSuggestionLimit = 100;
         [remove sizeToFit];
         cell.accessoryView = remove;
     }
-    content.textProperties.font = WQMScaledFont(15, UIFontWeightSemibold, UIFontTextStyleSubheadline, 26);
+    if (indexPath.section != 0) {
+        content.textProperties.font = WQMScaledFont(15, UIFontWeightSemibold, UIFontTextStyleSubheadline, 26);
+    }
     content.secondaryTextProperties.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
     content.secondaryTextProperties.color = UIColor.secondaryLabelColor;
     content.secondaryTextProperties.numberOfLines = 0;
@@ -369,14 +396,9 @@ static const NSUInteger kWQMGoToPathSuggestionLimit = 100;
         return;
     }
     NSDictionary *row = _suggestions[(NSUInteger)indexPath.row];
-    if ([row[@"directory"] boolValue]) {
-        // Into this folder: complete the path and suggest its contents.
-        _field.text = [row[@"path"] stringByAppendingString:@"/"];
-        [_field becomeFirstResponder];
-        [self fieldChanged];
-    } else {
-        [self openPath:row[@"path"]];
-    }
+    // Tapping a suggestion goes straight there, folder or file alike;
+    // it does not merely complete the typed path.
+    [self openPath:row[@"path"]];
 }
 
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
