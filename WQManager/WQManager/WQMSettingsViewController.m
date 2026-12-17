@@ -102,6 +102,14 @@ typedef NS_ENUM(NSInteger, WQMSettingsRow) {
     WQMSettingsRowTrash,
 };
 
+typedef NS_ENUM(NSInteger, WQMSettingsSection) {
+    WQMSettingsSectionPermissionIcon = 0,
+    WQMSettingsSectionStorage,
+    WQMSettingsSectionCleanup,
+};
+
+
+
 #pragma mark - Icon subscription sources
 
 /// The user's icon subscription sources: AltStore/SideStore source JSON
@@ -373,19 +381,20 @@ typedef NS_ENUM(NSInteger, WQMSettingsRow) {
 
 @end
 
-/// The rows, top to bottom, each its own card. Version, signing and the
-/// update check live on the card above the list.
-static NSArray<NSNumber *> *WQMSettingsRows(void)
+/// The rows of each section, top to bottom. Version, signing and the update
+/// check live on the card above the list.
+static NSArray<NSArray<NSNumber *> *> *WQMSettingsSections(void)
 {
-    static NSArray<NSNumber *> *rows;
+    static NSArray<NSArray<NSNumber *> *> *sections;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        rows = @[@(WQMSettingsRowAccess), @(WQMSettingsRowIconSource),
-                 @(WQMSettingsRowIndex), @(WQMSettingsRowStorage),
-                 @(WQMSettingsRowCleanInvalid), @(WQMSettingsRowPruneSafety),
-                 @(WQMSettingsRowTrash)];
+        sections = @[
+            @[@(WQMSettingsRowAccess), @(WQMSettingsRowIconSource)],
+            @[@(WQMSettingsRowStorage), @(WQMSettingsRowTrash)],
+            @[@(WQMSettingsRowIndex), @(WQMSettingsRowCleanInvalid), @(WQMSettingsRowPruneSafety)],
+        ];
     });
-    return rows;
+    return sections;
 }
 
 #pragma mark - Row
@@ -396,14 +405,10 @@ static NSArray<NSNumber *> *WQMSettingsRows(void)
 - (void)setSymbol:(nullable NSString *)symbol image:(nullable UIImage *)image animated:(BOOL)animated;
 /// Animated, a new value slides in where the old one was.
 - (void)setDetail:(nullable NSString *)detail animated:(BOOL)animated;
-/// The chevron inside the card: the row leads somewhere or offers a choice.
-- (void)setShowsChevron:(BOOL)shows;
 @end
 
 @implementation WQMSettingsCell {
-    UIView *_card;
     UIImageView *_icon;
-    UIImageView *_chevron;
     UILabel *_detailLabel;
     NSString *_symbol;
 }
@@ -412,20 +417,11 @@ static NSArray<NSNumber *> *WQMSettingsRows(void)
 {
     self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
     if (self) {
-        self.backgroundColor = UIColor.clearColor;
-        self.contentView.backgroundColor = UIColor.clearColor;
+        self.backgroundColor = WQMSoftFillColor();
         UIView *pressed = [UIView new];
-        pressed.backgroundColor = UIColor.clearColor;
+        pressed.backgroundColor = UIColor.tertiarySystemFillColor;
         self.selectedBackgroundView = pressed;
-
-        // Each setting its own card, separated like the home app list:
-        // 5 above and below (10 between cards), 16 on each side.
-        _card = [UIView new];
-        _card.backgroundColor = WQMSoftFillColor();
-        _card.layer.cornerRadius = 30;
-        _card.layer.cornerCurve = kCACornerCurveContinuous;
-        _card.translatesAutoresizingMaskIntoConstraints = NO;
-        [self.contentView addSubview:_card];
+        self.separatorInset = UIEdgeInsetsMake(0, 58, 0, 14);
 
         UIView *disc = [UIView new];
         disc.backgroundColor = UIColor.systemBackgroundColor;
@@ -452,22 +448,12 @@ static NSArray<NSNumber *> *WQMSettingsRows(void)
         UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[_titleLabel, _detailLabel]];
         texts.axis = UILayoutConstraintAxisVertical;
         texts.spacing = 1;
-        _chevron = [[UIImageView alloc] initWithImage:
-            [UIImage systemImageNamed:@"chevron.right"]];
-        _chevron.tintColor = UIColor.tertiaryLabelColor;
-        _chevron.contentMode = UIViewContentModeScaleAspectFit;
-        [_chevron setContentHuggingPriority:UILayoutPriorityRequired
-                                    forAxis:UILayoutConstraintAxisHorizontal];
-        [_chevron setContentCompressionResistancePriority:UILayoutPriorityRequired
-                                                  forAxis:UILayoutConstraintAxisHorizontal];
-        [texts setContentHuggingPriority:UILayoutPriorityDefaultLow
-                                 forAxis:UILayoutConstraintAxisHorizontal];
-        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[disc, texts, _chevron]];
+        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[disc, texts]];
         stack.spacing = 12;
         stack.alignment = UIStackViewAlignmentCenter;
         stack.translatesAutoresizingMaskIntoConstraints = NO;
-        [_card addSubview:stack];
-        NSLayoutConstraint *height = [_card.heightAnchor constraintGreaterThanOrEqualToConstant:58];
+        [self.contentView addSubview:stack];
+        NSLayoutConstraint *height = [self.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:58];
         height.priority = 999;
         [NSLayoutConstraint activateConstraints:@[
             [disc.widthAnchor constraintEqualToConstant:36],
@@ -476,41 +462,15 @@ static NSArray<NSNumber *> *WQMSettingsRows(void)
             [_icon.centerYAnchor constraintEqualToAnchor:disc.centerYAnchor],
             [_icon.widthAnchor constraintLessThanOrEqualToConstant:24],
             [_icon.heightAnchor constraintLessThanOrEqualToConstant:24],
-            [_card.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:5],
-            [_card.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-5],
-            [_card.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
-            [_card.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
-            [_chevron.widthAnchor constraintEqualToConstant:14],
-            [_chevron.heightAnchor constraintEqualToConstant:20],
-            [stack.leadingAnchor constraintEqualToAnchor:_card.leadingAnchor constant:10],
-            [stack.trailingAnchor constraintEqualToAnchor:_card.trailingAnchor constant:-12],
-            [stack.centerYAnchor constraintEqualToAnchor:_card.centerYAnchor],
-            [stack.topAnchor constraintGreaterThanOrEqualToAnchor:_card.topAnchor constant:9],
-            [stack.bottomAnchor constraintLessThanOrEqualToAnchor:_card.bottomAnchor constant:-9],
+            [stack.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:10],
+            [stack.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-8],
+            [stack.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+            [stack.topAnchor constraintGreaterThanOrEqualToAnchor:self.contentView.topAnchor constant:9],
+            [stack.bottomAnchor constraintLessThanOrEqualToAnchor:self.contentView.bottomAnchor constant:-9],
             height,
         ]];
     }
     return self;
-}
-
-- (void)setShowsChevron:(BOOL)shows
-{
-    _chevron.hidden = !shows;
-}
-
-// The press highlight covers the card only, keeping its rounded corners.
-- (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated
-{
-    [super setHighlighted:highlighted animated:animated];
-    _card.backgroundColor = highlighted ? UIColor.tertiarySystemFillColor
-                                        : WQMSoftFillColor();
-}
-
-- (void)setSelected:(BOOL)selected animated:(BOOL)animated
-{
-    [super setSelected:selected animated:animated];
-    _card.backgroundColor = selected ? UIColor.tertiarySystemFillColor
-                                     : WQMSoftFillColor();
 }
 
 - (void)setSymbol:(NSString *)symbol image:(UIImage *)image animated:(BOOL)animated
@@ -683,7 +643,7 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
 
 - (instancetype)init
 {
-    return [super initWithStyle:UITableViewStylePlain];
+    return [super initWithStyle:UITableViewStyleInsetGrouped];
 }
 
 - (void)viewDidLoad
@@ -694,10 +654,8 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
     self.tableView.backgroundColor = UIColor.systemBackgroundColor;
     self.tableView.cellLayoutMarginsFollowReadableWidth = YES;
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
-    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
-    self.tableView.sectionHeaderTopPadding = 0;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 70;
+    self.tableView.estimatedRowHeight = 60;
     [self.tableView registerClass:WQMSettingsCell.class forCellReuseIdentifier:@"setting"];
 
     NSDictionary *info = NSBundle.mainBundle.infoDictionary;
@@ -753,13 +711,16 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
     if (_didEnter) return;
     _didEnter = YES;
     if (WQMTheme.shouldReduceMotion) return;
-    // The card first, then the rows one after another.
+    // The card first, then the groups one after another.
     [_overview playEntrance];
     UITableView *table = self.tableView;
     [table layoutIfNeeded];
     for (NSIndexPath *indexPath in table.indexPathsForVisibleRows) {
         UITableViewCell *cell = [table cellForRowAtIndexPath:indexPath];
-        WQMMotionRiseIn(cell, 0.52, 0.14 + indexPath.row * 0.015);
+        WQMMotionRiseIn(cell, 0.52, 0.14 + indexPath.section * 0.07 + indexPath.row * 0.015);
+    }
+    for (NSInteger section = 0; section < table.numberOfSections; section++) {
+        WQMMotionRiseIn([table headerViewForSection:section], 0.52, 0.14 + section * 0.07);
     }
 }
 
@@ -807,7 +768,7 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
 
 - (WQMSettingsRow)rowAtIndexPath:(NSIndexPath *)indexPath
 {
-    return WQMSettingsRows()[(NSUInteger)indexPath.row].integerValue;
+    return WQMSettingsSections()[(NSUInteger)indexPath.section][(NSUInteger)indexPath.row].integerValue;
 }
 
 
@@ -823,17 +784,44 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView
 {
-    return 1;
+    return (NSInteger)WQMSettingsSections().count;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
-    return (NSInteger)WQMSettingsRows().count;
+    return (NSInteger)WQMSettingsSections()[(NSUInteger)section].count;
 }
 
-- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section
 {
-    return 0;
+    switch ((WQMSettingsSection)section) {
+        case WQMSettingsSectionPermissionIcon: return WQML(@"SETTINGS_SECTION_PERMISSION_ICON", @"权限与图标");
+        case WQMSettingsSectionStorage: return WQML(@"SETTINGS_SECTION_STORAGE_ONLY", @"存储");
+        case WQMSettingsSectionCleanup: return WQML(@"SETTINGS_SECTION_CLEANUP", @"清理");
+    }
+    return nil;
+}
+
+- (void)tableView:(UITableView *)tableView willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section
+{
+    if (![view isKindOfClass:UITableViewHeaderFooterView.class]) return;
+    UITableViewHeaderFooterView *header = (UITableViewHeaderFooterView *)view;
+    UIListContentConfiguration *content = [UIListContentConfiguration headerConfiguration];
+    content.text = [self tableView:tableView titleForHeaderInSection:section];
+    content.textProperties.font = WQMScaledFont(13.5, UIFontWeightMedium, UIFontTextStyleFootnote, 26);
+    content.textProperties.color = UIColor.secondaryLabelColor;
+    content.textProperties.transform = UIListContentTextTransformNone;
+    // In line with the day headings of the other lists: a little inside the group's edge.
+    CGFloat edge = 16;
+    if ([tableView numberOfRowsInSection:section] > 0) {
+        edge = CGRectGetMinX([tableView rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:section]]);
+    }
+    content.axesPreservingSuperviewLayoutMargins = UIAxisNeither;
+    NSDirectionalEdgeInsets margins = content.directionalLayoutMargins;
+    margins.leading = edge + 4;
+    margins.trailing = edge + 4;
+    content.directionalLayoutMargins = margins;
+    header.contentConfiguration = content;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
@@ -899,9 +887,8 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
     [cell setDetail:detail animated:animated];
     [cell setSymbol:symbol image:image animated:animated];
     cell.selectionStyle = selectable ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
-    cell.accessoryType = UITableViewCellAccessoryNone;
+    cell.accessoryType = opens ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
     cell.accessoryView = nil;
-    [cell setShowsChevron:opens];
 }
 
 - (void)clearIndexTapped
