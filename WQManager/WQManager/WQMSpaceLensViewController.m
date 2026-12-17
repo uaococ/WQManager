@@ -1982,7 +1982,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (_loading) return;
     NSArray<NSDictionary<NSString *, id> *> *rows = [self rows];
-    if ((NSUInteger)indexPath.row >= rows.count) return cell;
+    if ((NSUInteger)indexPath.row >= rows.count) return;
     NSDictionary *child = rows[(NSUInteger)indexPath.row];
     NSString *name = child[WQChildNameKey];
     // An entry without a name cannot be opened or appended to the path stack.
