@@ -399,17 +399,14 @@ static NSArray<NSArray<NSNumber *> *> *WQMSettingsSections(void)
 
 #pragma mark - Row
 
-/// One setting: a symbol on a white disc, a title and what it is set to.
+/// One setting: a symbol on a white disc and a title.
 @interface WQMSettingsCell : UITableViewCell
 @property (nonatomic, strong, readonly) UILabel *titleLabel;
 - (void)setSymbol:(nullable NSString *)symbol image:(nullable UIImage *)image animated:(BOOL)animated;
-/// Animated, a new value slides in where the old one was.
-- (void)setDetail:(nullable NSString *)detail animated:(BOOL)animated;
 @end
 
 @implementation WQMSettingsCell {
     UIImageView *_icon;
-    UILabel *_detailLabel;
     NSString *_symbol;
 }
 
@@ -440,20 +437,12 @@ static NSArray<NSArray<NSNumber *> *> *WQMSettingsSections(void)
         _titleLabel.adjustsFontForContentSizeCategory = YES;
         _titleLabel.textColor = UIColor.labelColor;
         _titleLabel.numberOfLines = 0;
-        _detailLabel = [UILabel new];
-        _detailLabel.font = WQMScaledFont(12.5, UIFontWeightRegular, UIFontTextStyleFootnote, 24);
-        _detailLabel.adjustsFontForContentSizeCategory = YES;
-        _detailLabel.textColor = UIColor.secondaryLabelColor;
-        _detailLabel.numberOfLines = 0;
-        UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[_titleLabel, _detailLabel]];
-        texts.axis = UILayoutConstraintAxisVertical;
-        texts.spacing = 1;
-        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[disc, texts]];
+        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[disc, _titleLabel]];
         stack.spacing = 12;
         stack.alignment = UIStackViewAlignmentCenter;
         stack.translatesAutoresizingMaskIntoConstraints = NO;
         [self.contentView addSubview:stack];
-        NSLayoutConstraint *height = [self.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:58];
+        NSLayoutConstraint *height = [self.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:50];
         height.priority = 999;
         [NSLayoutConstraint activateConstraints:@[
             [disc.widthAnchor constraintEqualToConstant:36],
@@ -465,8 +454,8 @@ static NSArray<NSArray<NSNumber *> *> *WQMSettingsSections(void)
             [stack.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:10],
             [stack.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-8],
             [stack.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
-            [stack.topAnchor constraintGreaterThanOrEqualToAnchor:self.contentView.topAnchor constant:9],
-            [stack.bottomAnchor constraintLessThanOrEqualToAnchor:self.contentView.bottomAnchor constant:-9],
+            [stack.topAnchor constraintGreaterThanOrEqualToAnchor:self.contentView.topAnchor constant:7],
+            [stack.bottomAnchor constraintLessThanOrEqualToAnchor:self.contentView.bottomAnchor constant:-7],
             height,
         ]];
     }
@@ -496,21 +485,6 @@ static NSArray<NSArray<NSNumber *> *> *WQMSettingsSections(void)
         icon.transform = CGAffineTransformIdentity;
         WQMMotionPopIn(icon, 0.5, 0);
     }];
-}
-
-- (void)setDetail:(NSString *)detail animated:(BOOL)animated
-{
-    NSString *text = detail ?: @"";
-    BOOL changed = ![text isEqualToString:_detailLabel.text ?: @""];
-    BOOL wasHidden = _detailLabel.hidden;
-    _detailLabel.hidden = text.length == 0;
-    if (!changed) return;
-    if (animated && !wasHidden && text.length && self.window) {
-        UILabel *label = _detailLabel;
-        WQMMotionSwapText(label, ^{ label.text = text; });
-    } else {
-        _detailLabel.text = text;
-    }
 }
 
 @end
@@ -655,7 +629,7 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
     self.tableView.cellLayoutMarginsFollowReadableWidth = YES;
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 60;
+    self.tableView.estimatedRowHeight = 52;
     [self.tableView registerClass:WQMSettingsCell.class forCellReuseIdentifier:@"setting"];
 
     NSDictionary *info = NSBundle.mainBundle.infoDictionary;
@@ -833,33 +807,25 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
 
 - (void)configureCell:(WQMSettingsCell *)cell row:(WQMSettingsRow)row animated:(BOOL)animated
 {
-    NSString *title = nil, *detail = nil, *symbol = nil;
+    NSString *title = nil, *symbol = nil;
     UIImage *image = nil;
     BOOL opens = YES;      // A chevron: the row leads somewhere or offers a choice.
     BOOL selectable = YES;
     cell.accessibilityIdentifier = nil;
-    // A line under the title only where the title alone does not say what the row is for.
     switch (row) {
         case WQMSettingsRowAccess:
             title = WQML(@"ACCESS_TITLE", @"访问能力");
-            detail = WQML(@"SETTINGS_ACCESS_DESC", @"检查能读取哪些数据、为什么受限");
             symbol = @"stethoscope";
             cell.accessibilityIdentifier = @"settings.access";
             break;
         case WQMSettingsRowIconSource: {
             title = WQML(@"ICON_SOURCE_TITLE", @"图标订阅源");
-            NSUInteger count = [WQMAppIconService iconSourceURLs].count;
-            detail = count
-                ? [NSString stringWithFormat:
-                      WQML(@"ICON_SOURCE_COUNT", @"已添加 %lu 个"), (unsigned long)count]
-                : WQML(@"ICON_SOURCE_NONE", @"未添加");
             symbol = @"link";
             cell.accessibilityIdentifier = @"settings.iconSource";
             break;
         }
         case WQMSettingsRowIndex:
             title = @"清除索引和缓存";
-            detail = @"清除应用索引和图标缓存";
             symbol = @"bolt.horizontal.circle";
             opens = NO;
             break;
@@ -884,7 +850,6 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
             break;
     }
     cell.titleLabel.text = title;
-    [cell setDetail:detail animated:animated];
     [cell setSymbol:symbol image:image animated:animated];
     cell.selectionStyle = selectable ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
     cell.accessoryType = opens ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
