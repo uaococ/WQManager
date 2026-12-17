@@ -20,6 +20,7 @@
 #import "WQMFileAccessMark.h"
 #import "WQMAuditFileDeleter.h"
 #import "WQMFileExport.h"
+#import "WQMFileOperations.h"
 #import <stdatomic.h>
 
 static const NSUInteger WQMGlobalSearchDisplayLimit = 300;
