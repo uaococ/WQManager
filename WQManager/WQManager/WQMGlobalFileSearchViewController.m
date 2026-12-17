@@ -177,7 +177,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
         // of a joined list with hairlines.
         _card = [UIView new];
         _card.translatesAutoresizingMaskIntoConstraints = NO;
-        _card.backgroundColor = [WQMTheme.surfaceColor colorWithAlphaComponent:0.75];
+        _card.backgroundColor = WQMTheme.surfaceColor;
         _card.layer.cornerRadius = 16;
         _card.layer.cornerCurve = kCACornerCurveContinuous;
         [self.contentView addSubview:_card];
@@ -759,7 +759,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     _searchField.font = WQMScaledFont(17, UIFontWeightRegular, UIFontTextStyleBody, 26);
     _searchField.adjustsFontForContentSizeCategory = YES;
     _searchField.borderStyle = UITextBorderStyleNone;
-    _searchField.backgroundColor = WQMSoftFillColor();
+    _searchField.backgroundColor = WQMTheme.surfaceColor;
     _searchField.layer.cornerRadius = 26;
     _searchField.layer.cornerCurve = kCACornerCurveContinuous;
     _searchField.layer.borderColor = UIColor.labelColor.CGColor;
@@ -918,7 +918,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     for (UIButton *chip in _categoryChips) {
         BOOL on = (WQMFileCategory)chip.tag == _category;
         UIButtonConfiguration *config = chip.configuration;
-        UIColor *background = on ? chosenFill : WQMSoftFillColor();
+        UIColor *background = on ? chosenFill : WQMTheme.surfaceColor;
         UIColor *ring = on ? UIColor.labelColor : UIColor.clearColor;
         if ([config.background.backgroundColor isEqual:background] &&
             [config.background.strokeColor isEqual:ring]) continue;
@@ -975,7 +975,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     CALayer *layer = _searchField.layer;
     CGFloat width = focused ? 2 : 0;
     layer.borderColor = [UIColor.labelColor resolvedColorWithTraitCollection:self.traitCollection].CGColor;
-    UIColor *fill = focused ? UIColor.systemBackgroundColor : WQMSoftFillColor();
+    UIColor *fill = WQMTheme.surfaceColor;
     if (WQMTheme.shouldReduceMotion || !_searchField.window) {
         layer.borderWidth = width;
         _searchField.backgroundColor = fill;
