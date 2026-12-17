@@ -258,7 +258,10 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     UIButton *_cutButton;
     UIButton *_exportButton;
     UIButton *_deleteButton;
-    NSMutableIndexSet *_picked;
+    /// Picked items by full path, never by row: rows change when the
+    /// folder level, search results or sort order change, and a row
+    /// number would silently point at a different file.
+    NSMutableSet<NSString *> *_pickedPaths;
     BOOL _picking;
     BOOL _needsDataRefresh;
     BOOL _browsingCache;
@@ -545,8 +548,8 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 }
 
 /// Shows or hides each capsule button for the current state. While picking,
-/// only 完成 stays: searching mid-selection would silently change what the
-/// picked indexes mean.
+/// only 完成 stays: searching mid-selection would change the rows
+/// under the selection.
 - (void)updateTopBar
 {
     if (!_topBarCapsule) return;
@@ -715,6 +718,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
                 self->_searchTruncated = truncated;
                 [self->_tableView reloadData];
                 [self updateSummary];
+                [self updateActionBar];
             });
         });
     });
@@ -781,7 +785,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     [WQMTheme configureNavigationBar:self.navigationController.navigationBar];
 
     [self buildTopBar];
-    _picked = [NSMutableIndexSet new];
+    _pickedPaths = [NSMutableSet new];
     self.navigationItem.hidesBackButton = YES;
     UIBarButtonItem *backItem = [[UIBarButtonItem alloc]
         initWithImage:[UIImage systemImageNamed:@"chevron.left"]
@@ -1193,6 +1197,9 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 - (void)jumpToLevel:(NSUInteger)level
 {
     if (level >= _paths.count || level == _paths.count - 1) return;
+    // Changing level leaves picking first: the selection belongs to
+    // the level it was made on and must not carry into another folder.
+    if (_picking) [self setPicking:NO];
     [self clearSearch];
     while (_paths.count > level + 1) {
         [_paths removeLastObject];
@@ -1213,6 +1220,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 
 - (void)goUp:(id)sender
 {
+    if (_picking) [self setPicking:NO];
     [self clearSearch];
     // Never step up into the hidden prefix: from the first shown level
     // (the container UUID) going up leaves the page.
@@ -1266,7 +1274,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     // now and show the loading state instead.
     _children = @[];
     _searchResults = @[];
-    [_picked removeAllIndexes];
     [UIView performWithoutAnimation:^{ [_tableView reloadData]; }];
     [_loadingIndicator startAnimating];
     NSString *name = [_titles.lastObject length] ? _titles.lastObject : (_app.displayName ?: _standaloneTitle);
@@ -1334,6 +1341,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         ? WQML(@"LENS_CANCELLED", @"已取消测量。")
         : WQML(@"LENS_UNREADABLE", @"无法读取这个目录。");
     _summaryLabel.text = @"";
+    [self updateActionBar];
 }
 
 - (void)applyChildren:(NSArray<NSDictionary<NSString *, id> *> *)children result:(WQMeasureResult)result
@@ -1355,7 +1363,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     _footnoteLabel.hidden = YES;
     [_tableView reloadData];
     [self updateSummary];
-
+    [self updateActionBar];
 }
 
 
@@ -1418,15 +1426,14 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 - (void)setPicking:(BOOL)picking
 {
     _picking = picking;
-    if (!picking) [_picked removeAllIndexes];
+    if (!picking) [_pickedPaths removeAllObjects];
     [_selectButton setTitle:picking ? WQML(@"LENS_DONE", @"完成") : nil
                    forState:UIControlStateNormal];
     [_selectButton setImage:picking ? nil : [UIImage systemImageNamed:@"checkmark.circle"]
                    forState:UIControlStateNormal];
     _selectButton.accessibilityLabel = picking ? WQML(@"LENS_DONE", @"完成")
                                                : WQML(@"LENS_SELECT", @"选择");
-    // The query must not change under a selection: picked rows are indexes
-    // into the filtered list.
+    // The query must not change under a selection.
     _searchBar.userInteractionEnabled = !picking;
     _tableView.contentInset = UIEdgeInsetsMake(12, 0, picking ? 64 : 12, 0);
     [self updateTopBar];
@@ -1437,11 +1444,12 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 
 - (NSArray<NSDictionary<NSString *, id> *> *)pickedChildren
 {
-    NSArray<NSDictionary<NSString *, id> *> *rows = [self rows];
     NSMutableArray<NSDictionary<NSString *, id> *> *picked = [NSMutableArray new];
-    [_picked enumerateIndexesUsingBlock:^(NSUInteger idx, __unused BOOL *stop) {
-        if (idx < rows.count) [picked addObject:rows[idx]];
-    }];
+    for (NSDictionary<NSString *, id> *child in [self rows]) {
+        if ([_pickedPaths containsObject:[self pathForChild:child]]) {
+            [picked addObject:child];
+        }
+    }
     return picked;
 }
 
@@ -1743,6 +1751,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
 {
     NSString *relative = child[@"WQMRelativePath"] ?: child[WQChildNameKey];
     if (!relative.length) return;
+    if (_picking) [self setPicking:NO];
     [self clearSearch];
     NSString *current = [self currentPath];
     for (NSString *component in relative.pathComponents) {
@@ -2258,7 +2267,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
         : [_readOnlyCache[[self currentPath]] containsObject:child[WQChildNameKey]];
     [cell configureTitle:child[WQChildNameKey] subtitle:subtitle
                directory:directory noAccess:noAccess readOnly:readOnly];
-    [cell setPicking:_picking picked:[_picked containsIndex:(NSUInteger)indexPath.row]];
+    [cell setPicking:_picking picked:[_pickedPaths containsObject:[self pathForChild:child]]];
     return cell;
 }
 
@@ -2266,20 +2275,21 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
 {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (_loading) return;
+    NSArray<NSDictionary<NSString *, id> *> *rows = [self rows];
+    if ((NSUInteger)indexPath.row >= rows.count) return;
+    NSDictionary *child = rows[(NSUInteger)indexPath.row];
     if (_picking) {
-        if ([_picked containsIndex:(NSUInteger)indexPath.row]) {
-            [_picked removeIndex:(NSUInteger)indexPath.row];
+        NSString *path = [self pathForChild:child];
+        if ([_pickedPaths containsObject:path]) {
+            [_pickedPaths removeObject:path];
         } else {
-            [_picked addIndex:(NSUInteger)indexPath.row];
+            [_pickedPaths addObject:path];
         }
         [tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
         [self tapHaptic];
         [self updateActionBar];
         return;
     }
-    NSArray<NSDictionary<NSString *, id> *> *rows = [self rows];
-    if ((NSUInteger)indexPath.row >= rows.count) return;
-    NSDictionary *child = rows[(NSUInteger)indexPath.row];
     NSString *name = child[WQChildNameKey];
     // An entry without a name cannot be opened or appended to the path stack.
     if (!name.length) return;

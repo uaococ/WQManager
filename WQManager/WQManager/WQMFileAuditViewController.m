@@ -294,10 +294,11 @@ static const NSUInteger WQMLargeFileLimit = 50;
     BOOL _entered;
     NSUInteger _generation;
     /// Multi-select, like the file browser: 选择 top right, a bottom bar
-    /// with copy / cut / export / delete. Picked rows are indexes into
-    /// _largeFiles, so a rescan leaves picking first.
+    /// with copy / cut / export / delete. Picked items are stored by
+    /// full path, never by row, so a changed list cannot retarget them;
+    /// a rescan still leaves picking first.
     BOOL _picking;
-    NSMutableIndexSet *_picked;
+    NSMutableSet<NSString *> *_pickedPaths;
     UIButton *_selectButton;
     UIView *_actionBar;
     NSLayoutConstraint *_actionBarBottom;
@@ -341,7 +342,7 @@ static const NSUInteger WQMLargeFileLimit = 50;
     self.refreshControl = [UIRefreshControl new];
     [WQMTheme styleRefreshControl:self.refreshControl];
     [self.refreshControl addTarget:self action:@selector(loadAudit) forControlEvents:UIControlEventValueChanged];
-    _picked = [NSMutableIndexSet new];
+    _pickedPaths = [NSMutableSet new];
     // Same checkmark button as the file browser's multi-select, turning
     // into 完成 while picking; never the 选择 text.
     _selectButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -474,7 +475,7 @@ static const NSUInteger WQMLargeFileLimit = 50;
 - (void)setPicking:(BOOL)picking
 {
     _picking = picking;
-    if (!picking) [_picked removeAllIndexes];
+    if (!picking) [_pickedPaths removeAllObjects];
     [_selectButton setTitle:picking ? WQML(@"LENS_DONE", @"完成") : nil
                    forState:UIControlStateNormal];
     [_selectButton setImage:picking ? nil : [UIImage systemImageNamed:@"checkmark.circle"]
@@ -490,9 +491,9 @@ static const NSUInteger WQMLargeFileLimit = 50;
 - (NSArray<WQMAuditFile *> *)pickedFiles
 {
     NSMutableArray<WQMAuditFile *> *picked = [NSMutableArray new];
-    [_picked enumerateIndexesUsingBlock:^(NSUInteger idx, __unused BOOL *stop) {
-        if (idx < self->_largeFiles.count) [picked addObject:self->_largeFiles[idx]];
-    }];
+    for (WQMAuditFile *file in _largeFiles) {
+        if ([_pickedPaths containsObject:file.absolutePath]) [picked addObject:file];
+    }
     return picked;
 }
 
@@ -759,7 +760,7 @@ static const NSUInteger WQMLargeFileLimit = 50;
     [cell configureWithFile:file
                    noAccess:[_noAccessPaths containsObject:file.absolutePath]
                    readOnly:[_readOnlyPaths containsObject:file.absolutePath]];
-    [cell setPicking:_picking picked:[_picked containsIndex:index]];
+    [cell setPicking:_picking picked:[_pickedPaths containsObject:file.absolutePath]];
     return cell;
 }
 
@@ -770,10 +771,11 @@ static const NSUInteger WQMLargeFileLimit = 50;
     NSUInteger index = (NSUInteger)indexPath.row - 1;
     if (index >= _largeFiles.count) return;
     if (_picking) {
-        if ([_picked containsIndex:index]) {
-            [_picked removeIndex:index];
+        NSString *path = _largeFiles[index].absolutePath;
+        if ([_pickedPaths containsObject:path]) {
+            [_pickedPaths removeObject:path];
         } else {
-            [_picked addIndex:index];
+            [_pickedPaths addObject:path];
         }
         [tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
         [self updateActionBar];
