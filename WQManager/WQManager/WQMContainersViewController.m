@@ -178,6 +178,7 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
     UILabel *_titleLabel;
     UIStackView *_ownersRow;
     UILabel *_sizeLabel;
+    UILabel *_noAccessLabel;
     UIImageView *_lockView;
     UIImageView *_chevron;
 }
@@ -205,7 +206,12 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
         _ownersRow = [UIStackView new];
         _ownersRow.spacing = 5;
         _ownersRow.alignment = UIStackViewAlignmentCenter;
-        UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[_titleLabel, _ownersRow]];
+        _noAccessLabel = [UILabel new];
+        _noAccessLabel.font = WQMScaledFont(11.5, UIFontWeightMedium, UIFontTextStyleCaption1, 20);
+        _noAccessLabel.textColor = UIColor.secondaryLabelColor;
+        _noAccessLabel.text = WQMNoAccessText();
+        _noAccessLabel.hidden = YES;
+        UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[_titleLabel, _ownersRow, _noAccessLabel]];
         texts.axis = UILayoutConstraintAxisVertical;
         texts.spacing = 4;
         texts.alignment = UIStackViewAlignmentLeading;
@@ -274,6 +280,7 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
     // Probed and unreadable: greyed, with the lock. Unprobed rows are
     // not marked: not yet known is not refused.
     _lockView.hidden = !noAccess;
+    _noAccessLabel.hidden = !noAccess;
     _titleLabel.textColor = noAccess ? UIColor.secondaryLabelColor : UIColor.labelColor;
     _sizeLabel.textColor = noAccess ? UIColor.secondaryLabelColor : UIColor.labelColor;
     for (UIView *view in _ownersRow.arrangedSubviews) [view removeFromSuperview];

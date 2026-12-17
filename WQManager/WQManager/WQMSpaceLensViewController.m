@@ -170,8 +170,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         [_subtitleLabel.leadingAnchor constraintEqualToAnchor:_titleLabel.leadingAnchor],
         [_subtitleLabel.topAnchor constraintEqualToAnchor:_titleLabel.bottomAnchor constant:2],
         [_subtitleLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_lockView.leadingAnchor constant:-8],
-        [_subtitleLabel.bottomAnchor constraintLessThanOrEqualToAnchor:_card.bottomAnchor constant:-12],
-        [_card.heightAnchor constraintGreaterThanOrEqualToConstant:68],
+        [_subtitleLabel.bottomAnchor constraintEqualToAnchor:_card.bottomAnchor constant:-12],
 
         [_lockView.trailingAnchor constraintEqualToAnchor:_chevronView.leadingAnchor constant:-6],
         [_lockView.centerYAnchor constraintEqualToAnchor:_card.centerYAnchor],
@@ -247,7 +246,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     NSArray<NSDictionary<NSString *, id> *> *_searchResults;
     BOOL _searching;
     BOOL _searchTruncated;
-    BOOL _searchPartial;
     NSUInteger _searchGeneration;
     WQScanCancellation *_searchCancellation;
     dispatch_queue_t _searchQueue;
@@ -602,7 +600,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     _searchResults = nil;
     _searching = NO;
     _searchTruncated = NO;
-    _searchPartial = NO;
     _searchGeneration++;
     [_searchCancellation cancel];
     _searchBar.text = nil;
@@ -619,7 +616,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         _searchResults = nil;
         _searching = NO;
         _searchTruncated = NO;
-        _searchPartial = NO;
         _searchGeneration++;
         [_searchCancellation cancel];
         [_tableView reloadData];
@@ -636,8 +632,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 /// folders whose own name contains the query; links and special files
 /// are skipped and never followed, as in the file finder. Bounded like
 /// the file catalog (100,000 entries, 64 levels); at most 1,000 rows
-/// are shown and the footnote says when more matched or the walk was
-/// cut short. Each row carries its absolute path, its path relative to
+/// are shown and the footnote says when more matched. Each row carries its absolute path, its path relative to
 /// the searched folder, and its no-access verdict judged while the
 /// folder's grant is borrowed, so taps and long presses act on the
 /// item itself wherever below the current folder it lives.
@@ -661,7 +656,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
             NSMutableArray<NSDictionary<NSString *, id> *> *matches = [NSMutableArray new];
             NSUInteger totalMatches = 0;
             NSUInteger visited = 0;
-            BOOL partial = NO;
             BOOL borrowed = wq_grant_acquire(root);
             // Iterative walk: relative directory paths still to visit.
             NSMutableArray<NSString *> *pending = [NSMutableArray arrayWithObject:@""];
@@ -671,10 +665,10 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
                 NSString *dir = relativeDir.length
                     ? [root stringByAppendingPathComponent:relativeDir] : root;
                 NSArray<NSString *> *names = wq_list(dir, NULL);
-                if (!names) { partial = YES; continue; }
+                if (!names) continue;
                 for (NSString *name in names) {
                     if (token.isCancelled) break;
-                    if (++visited > 100000) { partial = YES; break; }
+                    if (++visited > 100000) break;
                     NSString *relative = relativeDir.length
                         ? [relativeDir stringByAppendingPathComponent:name] : name;
                     NSString *path = [root stringByAppendingPathComponent:relative];
@@ -684,8 +678,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
                     if (!directory && !S_ISREG(st.st_mode)) continue;
                     if (directory && relative.pathComponents.count < 64) {
                         [pending addObject:relative];
-                    } else if (directory) {
-                        partial = YES;
                     }
                     if ([name rangeOfString:query
                                     options:NSCaseInsensitiveSearch |
@@ -731,7 +723,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
                 self->_searching = NO;
                 self->_searchResults = rows;
                 self->_searchTruncated = truncated;
-                self->_searchPartial = partial;
                 [self->_tableView reloadData];
                 [self updateSummary];
             });
@@ -769,8 +760,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         NSString *footnote = nil;
         if (!_searching && _searchTruncated) {
             footnote = WQML(@"LENS_SEARCH_TRUNCATED", @"结果较多，只显示前 1000 项");
-        } else if (!_searching && _searchPartial) {
-            footnote = WQML(@"LENS_PARTIAL", @"测量被截断，显示的是部分数据。");
         } else if (!_searching && !rows.count) {
             footnote = WQML(@"LENS_SEARCH_EMPTY", @"没有匹配的文件或文件夹");
         }
@@ -859,8 +848,8 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     _tableView.delegate = self;
     _tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     _tableView.rowHeight = UITableViewAutomaticDimension;
-    // 预估行高等于实际行高 74（卡片最小高 68 + 上下各 3）。
-    _tableView.estimatedRowHeight = 74;
+    // 预估行高约等于单行实际行高 63（卡片约 57 + 上下各 3）。
+    _tableView.estimatedRowHeight = 63;
     _tableView.translatesAutoresizingMaskIntoConstraints = NO;
     [_tableView registerClass:[WQMLensCell class] forCellReuseIdentifier:@"cell"];
     UIRefreshControl *pull = [UIRefreshControl new];
@@ -1345,9 +1334,9 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     }
 
 
-    BOOL partial = result == WQMeasureResultLimited || result == WQMeasureResultBudgetExceeded;
-    _footnoteLabel.hidden = !partial;
-    _footnoteLabel.text = WQML(@"LENS_PARTIAL", @"测量被截断，显示的是部分数据。");
+    // Partial measurement (time budget or unreadable subfolders) is not
+    // announced; rows that themselves refuse access carry the mark.
+    _footnoteLabel.hidden = YES;
     [_tableView reloadData];
     [self updateSummary];
 
