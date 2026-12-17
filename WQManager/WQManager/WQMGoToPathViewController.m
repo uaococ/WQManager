@@ -197,11 +197,9 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
     self.tableView.contentInset = UIEdgeInsetsMake(0, 0, 82, 0);
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     self.tableView.accessibilityIdentifier = @"go-to-path.table";
-    // Suggestion rows (one small line) and recent rows (name + path)
-    // have different heights. Sharing one reuse identifier let a
-    // short suggestion cell be reused as a tall recent cell (and the
-    // other way round) on reload, so the two sections overlapped and
-    // flickered while typing. Keep their reuse pools apart.
+    // Suggestion and recent rows are kept in apart reuse pools:
+    // sharing one identifier let cells cross sections on reload, so
+    // the two sections overlapped and flickered while typing.
     [self.tableView registerClass:UITableViewCell.class forCellReuseIdentifier:@"go-to-path-suggestion"];
     [self.tableView registerClass:UITableViewCell.class forCellReuseIdentifier:@"go-to-path-recent"];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
@@ -547,8 +545,14 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
         content.image = [UIImage systemImageNamed:isDirectory ? @"folder.fill" : @"doc.fill"];
         content.imageProperties.tintColor = isDirectory ? UIColor.systemBlueColor
                                                         : UIColor.secondaryLabelColor;
-        content.text = path.lastPathComponent.length ? path.lastPathComponent : path;
-        content.secondaryText = path;
+        // Same as a suggestion row: one line only, the full path, no
+        // short name above it. A long path may wrap to a second line.
+        content.text = path;
+        content.textProperties.font = [UIFont monospacedSystemFontOfSize:11
+                                                                  weight:UIFontWeightRegular];
+        content.textProperties.color = UIColor.secondaryLabelColor;
+        content.textProperties.numberOfLines = 2;
+        content.textProperties.lineBreakMode = NSLineBreakByTruncatingMiddle;
         UIButton *remove = [UIButton buttonWithType:UIButtonTypeSystem];
         [remove setImage:[UIImage systemImageNamed:@"xmark.circle.fill"]
                 forState:UIControlStateNormal];
@@ -560,12 +564,6 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
         [remove sizeToFit];
         cell.accessoryView = remove;
     }
-    if (indexPath.section != 0) {
-        content.textProperties.font = WQMScaledFont(15, UIFontWeightSemibold, UIFontTextStyleSubheadline, 26);
-    }
-    content.secondaryTextProperties.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
-    content.secondaryTextProperties.color = UIColor.secondaryLabelColor;
-    content.secondaryTextProperties.numberOfLines = 0;
     cell.contentConfiguration = content;
     return cell;
 }
