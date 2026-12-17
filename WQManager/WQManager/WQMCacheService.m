@@ -149,6 +149,50 @@ static BOOL WQMValidateCleanItem(WQMCleanItem *item, NSString **reason)
 
 @implementation WQMCacheService
 
+- (void)scanApp:(WQMAppModel *)app
+   cancellation:(WQScanCancellation *)cancellation
+     completion:(void (^)(WQMCleanItem *, NSString *))completion
+{
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        void (^finish)(WQMCleanItem *, NSString *) = ^(WQMCleanItem *item, NSString *reason) {
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(item, reason); });
+        };
+        if (!app.accessAvailable || !app.identityKnown || !app.containerPath.length) {
+            finish(nil, WQML(@"CLEAN_LIMITED_REASON", @"访问、路径或缓存大小不完整"));
+            return;
+        }
+        if (!wq_grant_acquire(app.containerPath)) {
+            finish(nil, WQML(@"CLEAN_LIMITED_REASON", @"访问、路径或缓存大小不完整"));
+            return;
+        }
+        BOOL limited = NO;
+        WQMCleanTarget *cache = nil, *temp = nil;
+        struct stat container = {0};
+        BOOL labelled = [wq_container_label(app.containerPath) isEqualToString:app.bundleIdentifier];
+        if (labelled) {
+            cache = WQMScanTarget(app.containerPath, @"Library/Caches", cancellation, &limited);
+            temp = WQMScanTarget(app.containerPath, @"tmp", cancellation, &limited);
+            if (!wq_stat(app.containerPath, &container)) container.st_mode = 0;
+        }
+        wq_grant_release(app.containerPath);
+        if (!labelled || !S_ISDIR(container.st_mode)) {
+            finish(nil, WQML(@"CLEAN_ERROR_CONTAINER_ID_MISMATCH", @"App 容器标识不再匹配"));
+            return;
+        }
+        WQMCleanItem *item = [WQMCleanItem new];
+        item.name = app.displayName;
+        item.bundleIdentifier = app.bundleIdentifier;
+        item.containerPath = app.containerPath;
+        item.containerDevice = container.st_dev;
+        item.containerInode = container.st_ino;
+        item.targets = @[cache, temp];
+        item.eligible = !limited;
+        item.selected = item.eligible;
+        if (limited) item.limitedReason = WQML(@"CLEAN_LIMITED_REASON", @"访问、路径或缓存大小不完整");
+        finish(item, limited ? item.limitedReason : nil);
+    });
+}
+
 - (void)scanWithCancellation:(WQScanCancellation *)cancellation
                     progress:(void (^_Nullable)(NSString *status))progress
                   completion:(void (^)(NSArray<WQMCleanItem *> *items, NSString *status))completion

@@ -572,7 +572,7 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
         cardLeading.priority = 999;
         NSLayoutConstraint *cardTrailing = [_card.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-16];
         cardTrailing.priority = 999;
-        NSLayoutConstraint *bottom = [_card.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-2];
+        NSLayoutConstraint *bottom = [_card.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-20];
         bottom.priority = 999;
         [NSLayoutConstraint activateConstraints:@[
             [_iconView.widthAnchor constraintEqualToConstant:72],

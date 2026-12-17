@@ -46,6 +46,12 @@ BOOL wqm_token_covers_path(NSString *path);
                  refresh:(void (^_Nullable)(void))refresh;
 + (BOOL)isZipPath:(NSString *)path;
 
+#pragma mark Clear cache
+/// Confirm, then clear only Library/Caches + tmp of the app (cleaner logic).
++ (void)confirmClearCacheForApp:(WQMAppModel *)app
+                      presenter:(UIViewController *)presenter
+                     completion:(void (^_Nullable)(BOOL cleared))completion;
+
 #pragma mark Clear data
 /// Confirm, then delete Documents + Library + tmp contents of the app.
 + (void)confirmClearDataForApp:(WQMAppModel *)app

@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 
 @class WQScanCancellation;
+@class WQMAppModel;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -33,6 +34,11 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @interface WQMCacheService : NSObject
+
+/// Scan one app's Library/Caches + tmp; nil item with a reason when it cannot be cleaned.
+- (void)scanApp:(WQMAppModel *)app
+   cancellation:(WQScanCancellation *)cancellation
+     completion:(void (^)(WQMCleanItem *_Nullable item, NSString *_Nullable reason))completion;
 
 - (void)scanWithCancellation:(WQScanCancellation *)cancellation
                     progress:(nullable void (^)(NSString *status))progress

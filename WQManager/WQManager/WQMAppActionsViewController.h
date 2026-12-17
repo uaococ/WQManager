@@ -9,7 +9,7 @@ typedef NS_ENUM(NSInteger, WQMAppAction) {
     WQMAppActionRestore,
     WQMAppActionInspectSpace,
     WQMAppActionCopyBundleID,
-    WQMAppActionRefresh,
+    WQMAppActionClearCache,
     WQMAppActionCustomBackup,
     WQMAppActionClearData,
 };

@@ -13,7 +13,7 @@ static NSString *WQMAppActionAccessibilityIdentifier(WQMAppAction action)
         case WQMAppActionRestore: return @"app.action.restore";
         case WQMAppActionInspectSpace: return @"app.action.inspectSpace";
         case WQMAppActionCopyBundleID: return @"app.action.copyBundleID";
-        case WQMAppActionRefresh: return @"app.action.refresh";
+        case WQMAppActionClearCache: return @"app.action.clearCache";
         case WQMAppActionCustomBackup: return @"app.action.customBackup";
         case WQMAppActionClearData: return @"app.action.clearData";
     }
@@ -166,12 +166,12 @@ static NSString *WQMAppActionAccessibilityIdentifier(WQMAppAction action)
                      symbol:@"circle.grid.2x2" action:WQMAppActionInspectSpace],
         [self pillWithTitle:WQML(@"CUSTOM_BACKUP", @"自定义备份") subtitle:WQML(@"CUSTOM_BACKUP_SUBTITLE", @"选择需要保留的目录")
                      symbol:@"folder.badge.gearshape" action:WQMAppActionCustomBackup],
-        [self pillWithTitle:WQML(@"CLEAR_APP_DATA", @"清空数据") subtitle:WQML(@"CLEAR_APP_DATA_SUB", @"删全部数据，像刚装一样")
-                     symbol:@"trash" action:WQMAppActionClearData],
+        [self pillWithTitle:WQML(@"CLEAR_APP_CACHE", @"清空缓存") subtitle:WQML(@"CLEAR_APP_CACHE_SUB", @"只清缓存和临时文件")
+                     symbol:@"Broom" action:WQMAppActionClearCache],
         [self pillWithTitle:WQML(@"WORKBENCH_TITLE", @"恢复备份") subtitle:WQML(@"WORKBENCH_ACTION_SUB", @"校验备份并预览恢复范围")
                      symbol:@"arrow.triangle.2.circlepath" action:WQMAppActionRestore],
-        [self pillWithTitle:WQML(@"APP_REFRESH_ONE", @"刷新这个 App") subtitle:WQML(@"APP_REFRESH_ONE_SUB", @"重新核对身份与统计大小")
-                     symbol:@"arrow.clockwise" action:WQMAppActionRefresh],
+        [self pillWithTitle:WQML(@"CLEAR_APP_DATA", @"清空数据") subtitle:WQML(@"CLEAR_APP_DATA_SUB", @"删全部数据，像刚装一样")
+                     symbol:@"trash" action:WQMAppActionClearData],
     ];
     UIView *grid = [self gridWithViews:options columns:large ? 1 : 2];
 
@@ -321,7 +321,9 @@ static UIImage *WQMAppActionSymbol(NSString *symbol)
 {
     UIImageSymbolConfiguration *configuration =
         [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightRegular];
-    UIImage *image = [UIImage systemImageNamed:symbol withConfiguration:configuration];
+    UIImage *image = [symbol isEqualToString:@"Broom"]
+        ? [[UIImage imageNamed:@"Broom"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]
+        : [UIImage systemImageNamed:symbol withConfiguration:configuration];
     if (!image) return nil;
     CGSize canvas = CGSizeMake(24, 24);
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:canvas];

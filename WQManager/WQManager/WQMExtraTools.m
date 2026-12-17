@@ -14,6 +14,7 @@
 #import "WQMAppModel.h"
 #import "WQMFilePreviewViewController.h"
 #import "WQMLanguageManager.h"
+#import "WQMCacheService.h"
 #import "WQMOperationStore.h"
 #import "WQMSafetyPolicy.h"
 #import "WQMSpaceLensViewController.h"
@@ -297,6 +298,64 @@ BOOL wqm_token_covers_path(NSString *path)
     if (borrowed) wq_grant_release(directory);
     if (!ok && error) *error = writeError.localizedDescription;
     return ok;
+}
+
+#pragma mark Clear app cache
+
++ (void)confirmClearCacheForApp:(WQMAppModel *)app
+                      presenter:(UIViewController *)presenter
+                     completion:(void (^)(BOOL))completion
+{
+    NSString *name = app.displayName.length ? app.displayName : app.bundleIdentifier;
+    __weak UIViewController *weakPresenter = presenter;
+    WQMCacheService *service = [WQMCacheService new];
+    [service scanApp:app cancellation:[WQScanCancellation new]
+          completion:^(WQMCleanItem *item, NSString *reason) {
+        if (!item || !item.eligible) {
+            WQMShowMessage(weakPresenter,
+                WQML(@"CLEAR_APP_CACHE", @"清空缓存"),
+                reason ?: WQML(@"CLEAN_LIMITED_REASON", @"访问、路径或缓存大小不完整"));
+            if (completion) completion(NO);
+            return;
+        }
+        if (item.bytes == 0) {
+            [WQMAlertPresenter showToast:WQML(@"CLEAR_APP_CACHE_EMPTY", @"没有可清理的缓存")];
+            if (completion) completion(NO);
+            return;
+        }
+        NSString *size = [NSByteCountFormatter stringFromByteCount:(long long)item.bytes
+                                                          countStyle:NSByteCountFormatterCountStyleFile];
+        UIAlertController *alert = [UIAlertController
+            alertControllerWithTitle:[NSString stringWithFormat:
+                WQML(@"CLEAR_APP_CACHE_TITLE", @"清空 %@ 的缓存？"), name ?: @""]
+                             message:[NSString stringWithFormat:
+                WQML(@"CLEAR_APP_CACHE_MESSAGE",
+                    @"将删除 Library/Caches 和 tmp 里的缓存与临时文件（约 %@），登录信息和数据保留。App 第一次打开时可能要重新加载内容。此操作不能撤销。"), size]
+                      preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:WQML(@"CANCEL", @"取消")
+                                                  style:UIAlertActionStyleCancel
+                                                handler:^(__unused UIAlertAction *action) {
+            if (completion) completion(NO);
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:WQML(@"CLEAR_APP_CACHE", @"清空缓存")
+                                                  style:UIAlertActionStyleDestructive
+                                                handler:^(__unused UIAlertAction *action) {
+            [service cleanItems:@[item] cancellation:[WQScanCancellation new] progress:nil step:nil
+                     completion:^(unsigned long long freed, NSUInteger cleaned, NSUInteger failed, BOOL cancelled) {
+                if (cleaned && !failed) {
+                    [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
+                    [WQMAlertPresenter showToast:WQML(@"CLEAR_APP_CACHE_DONE", @"已清空缓存")];
+                } else {
+                    WQMShowMessage(weakPresenter,
+                        WQML(@"CLEAR_APP_CACHE_FAILED", @"清空缓存未完全完成"),
+                        WQML(@"CLEAR_APP_CACHE_FAILED_BODY",
+                             @"App 可能正在运行。请在多任务界面关闭它后重试。"));
+                }
+                if (completion) completion(cleaned && !failed);
+            }];
+        }]];
+        [weakPresenter presentViewController:alert animated:YES completion:nil];
+    }];
 }
 
 #pragma mark Clear app data

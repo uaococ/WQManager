@@ -1257,7 +1257,10 @@ static BOOL WQMUIHidesFixtureSpinner(void) { return NO; }
             [WQMExtraTools confirmClearDataForApp:app presenter:self completion:nil];
             return;
         }
-        if (action == WQMAppActionRefresh) { [self refreshApp:app]; return; }
+        if (action == WQMAppActionClearCache) {
+            [WQMExtraTools confirmClearCacheForApp:app presenter:self completion:nil];
+            return;
+        }
         if (action == WQMAppActionCopyBundleID) {
             if (!app.bundleIdentifier.length) return;
             UIPasteboard.generalPasteboard.string = app.bundleIdentifier;
@@ -1345,24 +1348,6 @@ static BOOL WQMUIHidesFixtureSpinner(void) { return NO; }
 - (void)showFavorites
 {
     [self.navigationController pushViewController:[WQMFavoritesViewController new] animated:YES];
-}
-
-- (void)refreshApp:(WQMAppModel *)app
-{
-    WQScanCancellation *cancellation = [WQScanCancellation new];
-    if (![WQMLongOperationBanner startOperationWithTitle:WQML(@"APP_REFRESH_ONE", @"刷新这个 App") status:app.displayName cancelHandler:^{ [cancellation cancel]; }]) return;
-    [[WQMAppScanner new] refreshApp:app cancellation:cancellation completion:^(WQMAppModel *updated) {
-        [WQMLongOperationBanner.shared hide];
-        if (!updated) return;
-        NSMutableArray *apps = [self->_apps mutableCopy];
-        NSUInteger index = [apps indexOfObjectPassingTest:^BOOL(WQMAppModel *item, NSUInteger idx, BOOL *stop) { return [item.containerPath isEqual:app.containerPath]; }];
-        if (index == NSNotFound) return;
-        apps[index] = updated; self->_apps = apps;
-        [self rebuildVisibleApps]; [self updateSummary]; [self reloadAppListForDataChange];
-        WQMAppScanResult *result = [WQMAppScanResult new]; result.apps = apps;
-        for (WQMAppModel *item in apps) if (!item.sizeKnown || !item.identityKnown || !item.accessAvailable) result.limitedCount++;
-        dispatch_async(WQMIndexSaveQueue(), ^{ [WQMAppCache saveResult:result recordHistory:NO]; });
-    }];
 }
 
 - (void)showContainers
