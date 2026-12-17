@@ -9,11 +9,108 @@
 #import "WQMLanguageManager.h"
 #import "WQMNavigationTitle.h"
 #import "WQMTheme.h"
+#import <limits.h>
+#import <stdlib.h>
 #import <sys/stat.h>
 #import <unistd.h>
 
 static NSString *const kWQMGoToPathRecentKey = @"WQMGoToPathRecentPaths";
 static const NSUInteger kWQMGoToPathRecentLimit = 20;
+
+/// The actual on-disk spelling of `path`, component case corrected.
+///
+/// The typed text is not the real name: typing "dcim" means the folder
+/// really called "DCIM". Grant keys and token roots are matched as
+/// strings, case-sensitively (wq_norm / wqm_token_covers_path fold
+/// nothing), so borrowing a grant for, listing, or access()-checking
+/// the typed lowercase spelling can be refused even though the folder
+/// is right there and its parent listed fine. That is why the
+/// suggestions stopped at the parent level: "…/Media/d" matched DCIM,
+/// but "…/Media/dcim/" listed nothing. Resolve to the real spelling
+/// first, then borrow and list that.
+///
+/// Resolution reads the parent folder's real entries and picks the
+/// case-insensitive match. When the parent cannot be listed as typed
+/// (an ancestor's case is wrong too), the parent is resolved the same
+/// way first, a few levels up. realpath is the last resort, and only
+/// when no component is a link, so a typed link path keeps its own
+/// identity instead of silently becoming its target. A path that
+/// cannot be resolved is returned as typed: listing it then simply
+/// yields no suggestions, as before.
+static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
+{
+    if (path.length <= 1) return path;
+    static NSMutableDictionary<NSString *, NSString *> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSMutableDictionary new]; });
+    @synchronized (cache) {
+        NSString *hit = cache[path];
+        if (hit) return hit;
+    }
+    NSString *parent = path.stringByDeletingLastPathComponent;
+    NSString *name = path.lastPathComponent;
+    if (!parent.length) parent = @"/";
+    if (!name.length) return path;
+
+    NSString *resolved = nil;
+    // List a folder under its own borrow and match `name` in it.
+    NSString * (^matchIn)(NSString *) = ^NSString *(NSString *folder) {
+        BOOL borrowed = wq_grant_acquire(folder);
+        NSArray<NSString *> *names = wq_list(folder, NULL);
+        if (borrowed) wq_grant_release(folder);
+        if (!names) return nil;
+        for (NSString *entry in names) {
+            if ([entry isEqualToString:name]) return [folder stringByAppendingPathComponent:entry];
+        }
+        for (NSString *entry in names) {
+            if ([entry caseInsensitiveCompare:name] == NSOrderedSame) {
+                return [folder stringByAppendingPathComponent:entry];
+            }
+        }
+        return nil;  // listed fine, but no such entry: does not exist
+    };
+
+    resolved = matchIn(parent);
+    if (!resolved && depth < 4) {
+        NSString *actualParent = WQMActualCasePath(parent, depth + 1);
+        if (![actualParent isEqualToString:parent]) {
+            resolved = matchIn(actualParent);
+            // The parent's own case was the only problem and the entry
+            // is spelled as typed below it.
+            if (!resolved) {
+                struct stat st;
+                NSString *candidate = [actualParent stringByAppendingPathComponent:name];
+                if (lstat(candidate.fileSystemRepresentation, &st) == 0) resolved = candidate;
+            }
+        }
+    }
+    if (!resolved) {
+        // Last resort: realpath knows the real spelling, but it also
+        // follows links. Only use it when no component is a link.
+        BOOL hasLink = NO;
+        NSString *walk = @"";
+        for (NSString *component in path.pathComponents) {
+            walk = [walk stringByAppendingPathComponent:component];
+            struct stat st;
+            if (lstat(walk.fileSystemRepresentation, &st) == 0 && S_ISLNK(st.st_mode)) {
+                hasLink = YES;
+                break;
+            }
+        }
+        char buffer[PATH_MAX];
+        if (!hasLink && realpath(path.fileSystemRepresentation, buffer)) {
+            NSString *real = @(buffer);
+            // Keep the typed /var spelling instead of /private/var.
+            if ([path hasPrefix:@"/var/"] && [real hasPrefix:@"/private/var/"]) {
+                real = [real substringFromIndex:@"/private".length];
+            }
+            resolved = real;
+        }
+    }
+    if (!resolved) return path;
+    @synchronized (cache) { cache[path] = resolved; }
+    return resolved;
+}
 
 @interface WQMGoToPathViewController () <UITextFieldDelegate>
 @end
@@ -154,6 +251,11 @@ static const NSUInteger kWQMGoToPathRecentLimit = 20;
         [self.tableView reloadData];
         return;
     }
+    // The rows on screen belong to the previous text. Clear them now
+    // so a slow listing never leaves the previous level's suggestion
+    // (e.g. DCIM itself) showing under "…/dcim/".
+    _suggestions = @[];
+    [self.tableView reloadData];
     NSString *parent;
     NSString *prefix;
     if ([typed hasSuffix:@"/"]) {
@@ -170,15 +272,18 @@ static const NSUInteger kWQMGoToPathRecentLimit = 20;
         // same grant browsing it would take. No grant, no suggestions —
         // never an error for a folder that simply cannot be listed.
         NSMutableArray<NSDictionary<NSString *, id> *> *rows = [NSMutableArray new];
-        BOOL borrowed = wq_grant_acquire(parent);
-        NSArray<NSString *> *names = wq_list(parent, NULL);
+        // Borrow and list under the folder's real spelling, not the
+        // typed one: "dcim" must list DCIM (see WQMActualCasePath).
+        NSString *folder = WQMActualCasePath(parent, 0);
+        BOOL borrowed = wq_grant_acquire(folder);
+        NSArray<NSString *> *names = wq_list(folder, NULL);
         for (NSString *name in names) {
             if (prefix.length &&
                 [name rangeOfString:prefix
                             options:NSCaseInsensitiveSearch | NSAnchoredSearch].location == NSNotFound) {
                 continue;
             }
-            NSString *path = [parent stringByAppendingPathComponent:name];
+            NSString *path = [folder stringByAppendingPathComponent:name];
             // Plain lstat under the parent's borrow, never wq_stat: that
             // retries a grant query per denied entry, so listing a whole
             // folder (empty prefix after "/") could stall on entries that
@@ -187,13 +292,17 @@ static const NSUInteger kWQMGoToPathRecentLimit = 20;
             if (lstat(path.fileSystemRepresentation, &st) != 0) continue;
             BOOL directory = S_ISDIR(st.st_mode);
             if (!directory && !S_ISREG(st.st_mode)) continue;
-            // Readable entries only: what cannot be read is not shown.
-            if (access(path.fileSystemRepresentation,
-                       directory ? (R_OK | X_OK) : R_OK) != 0) continue;
+            // Everything the listing read out is shown, folders first
+            // (sorted below). No extra access() filter: it refuses
+            // entries the listing and lstat just read (sandbox/TCC
+            // answer access() differently from listing), which emptied
+            // the whole level. An entry that cannot be read out at
+            // all never reaches here: the listing or the lstat above
+            // already dropped it.
             [rows addObject:@{@"name": name, @"path": path, @"directory": @(directory),
                               @"matchLength": @(prefix.length)}];
         }
-        if (borrowed) wq_grant_release(parent);
+        if (borrowed) wq_grant_release(folder);
         [rows sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
             BOOL aDir = [a[@"directory"] boolValue];
             BOOL bDir = [b[@"directory"] boolValue];
@@ -227,10 +336,14 @@ static const NSUInteger kWQMGoToPathRecentLimit = 20;
 /// in 最近路径. The caller's routing re-checks and reports.
 - (void)openPath:(NSString *)rawPath
 {
-    NSString *path = rawPath.stringByStandardizingPath;
-    if (!path.length) return;
+    NSString *typed = rawPath.stringByStandardizingPath;
+    if (!typed.length) return;
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        // Opening the typed spelling has the same case problem as
+        // listing it: "…/dcim" + 打开 must open DCIM, and 最近路径
+        // records the real spelling.
+        NSString *path = WQMActualCasePath(typed, 0);
         BOOL borrowed = wq_grant_acquire(path);
         struct stat st;
         BOOL exists = wq_stat(path, &st);
