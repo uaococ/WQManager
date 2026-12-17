@@ -321,15 +321,21 @@ static UIImage *WQMAppActionSymbol(NSString *symbol)
 {
     UIImageSymbolConfiguration *configuration =
         [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightRegular];
-    UIImage *image = [symbol isEqualToString:@"Broom"]
+    BOOL isBroom = [symbol isEqualToString:@"Broom"];
+    UIImage *image = isBroom
         ? [[UIImage imageNamed:@"Broom"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]
         : [UIImage systemImageNamed:symbol withConfiguration:configuration];
     if (!image) return nil;
     CGSize canvas = CGSizeMake(24, 24);
     // The Broom asset's intrinsic size is 200x200; drawing it unscaled
     // into the 24pt canvas cropped it to a solid black block. Scale any
-    // oversized image down to fit, like the tab bar does.
-    CGFloat scale = MIN(1, MIN(22 / image.size.width, 22 / image.size.height));
+    // oversized image down to fit, like the tab bar does. Broom's ink
+    // fills nearly the whole asset height, so at the generic 22pt cap it
+    // rendered ~21pt tall beside the 17pt SF Symbols (~13-17.7pt ink
+    // tall on device); cap it at 18.5pt so its ink height matches the
+    // tallest of the other five (trash, ~17.7pt).
+    CGFloat limit = isBroom ? 18.5 : 22;
+    CGFloat scale = MIN(1, MIN(limit / image.size.width, limit / image.size.height));
     CGSize drawSize = CGSizeMake(image.size.width * scale, image.size.height * scale);
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:canvas];
     UIImage *padded = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *context) {
