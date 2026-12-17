@@ -326,11 +326,16 @@ static UIImage *WQMAppActionSymbol(NSString *symbol)
         : [UIImage systemImageNamed:symbol withConfiguration:configuration];
     if (!image) return nil;
     CGSize canvas = CGSizeMake(24, 24);
+    // The Broom asset's intrinsic size is 200x200; drawing it unscaled
+    // into the 24pt canvas cropped it to a solid black block. Scale any
+    // oversized image down to fit, like the tab bar does.
+    CGFloat scale = MIN(1, MIN(22 / image.size.width, 22 / image.size.height));
+    CGSize drawSize = CGSizeMake(image.size.width * scale, image.size.height * scale);
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:canvas];
     UIImage *padded = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *context) {
-        [image drawInRect:CGRectMake((canvas.width - image.size.width) / 2,
-                                     (canvas.height - image.size.height) / 2,
-                                     image.size.width, image.size.height)];
+        [image drawInRect:CGRectMake((canvas.width - drawSize.width) / 2,
+                                     (canvas.height - drawSize.height) / 2,
+                                     drawSize.width, drawSize.height)];
     }];
     return [padded imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
