@@ -9,7 +9,6 @@
 #import "WQLaunchServices.h"
 
 #import <Security/Security.h>
-#import <dlfcn.h>
 
 // SecTask is not in the public SDK headers; WQAccess.m declares the same pair.
 typedef struct __SecTask *SecTaskRef;
@@ -57,45 +56,6 @@ static const double WQMContainerGroupMeasureDeadlineSeconds = 20.0;
 
 @end
 
-#if DEBUG
-// Synthetic containers for the simulator: no real App Group container can be
-// read there, and the overview UI still has to show every ownership state.
-static void WQMWriteFixtureFile(NSString *path, NSString *text)
-{
-    [NSFileManager.defaultManager createFileAtPath:path
-                                          contents:[text dataUsingEncoding:NSUTF8StringEncoding]
-                                        attributes:nil];
-}
-
-static NSDictionary<NSString *, NSString *> *WQMSeedContainerOverviewFixtures(void)
-{
-    NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:@"WQMContainersFixture"];
-    NSFileManager *manager = NSFileManager.defaultManager;
-    NSArray<NSString *> *folders = @[
-        @"own/Documents", @"own/Library/Caches",
-        @"family/Documents", @"family/Library/Preferences", @"family/tmp",
-        @"appxin/Documents", @"appxin/share/Documents",
-    ];
-    for (NSString *folder in folders) {
-        [manager createDirectoryAtPath:[root stringByAppendingPathComponent:folder]
-           withIntermediateDirectories:YES attributes:nil error:NULL];
-    }
-    WQMWriteFixtureFile([root stringByAppendingPathComponent:@"own/Documents/settings.json"],
-                        @"{\"version\": 1, \"shared\": false}\n");
-    WQMWriteFixtureFile([root stringByAppendingPathComponent:@"own/Library/Caches/index.cache"], @"cache\n");
-    WQMWriteFixtureFile([root stringByAppendingPathComponent:@"family/Documents/plan.db"], @"family data\n");
-    WQMWriteFixtureFile([root stringByAppendingPathComponent:@"family/Documents/notes.txt"], @"shared by two apps\n");
-    WQMWriteFixtureFile([root stringByAppendingPathComponent:@"family/Library/Preferences/group.com.example.family.plist"], @"prefs\n");
-    WQMWriteFixtureFile([root stringByAppendingPathComponent:@"family/tmp/upload.part"], @"partial\n");
-    WQMWriteFixtureFile([root stringByAppendingPathComponent:@"appxin/share/Documents/export.log"], @"extension export\n");
-    return @{
-        @"own": [root stringByAppendingPathComponent:@"own"],
-        @"family": [root stringByAppendingPathComponent:@"family"],
-        @"app": [root stringByAppendingPathComponent:@"appxin"],
-        @"extension": [root stringByAppendingPathComponent:@"appxin/share"],
-    };
-}
-#endif
 
 @implementation WQMContainerOverviewService
 
@@ -117,12 +77,6 @@ static NSDictionary<NSString *, NSString *> *WQMSeedContainerOverviewFixtures(vo
 {
     WQMContainerOverviewResult *result = [WQMContainerOverviewResult new];
     void (^report)(NSString *) = ^(NSString *stage) { if (progress) progress(stage); };
-#if DEBUG
-    if ([NSProcessInfo.processInfo.environment[@"WQM_UI_FIXTURES"] boolValue]) {
-        report(@"launchservices");
-        return [self fixtureResult];
-    }
-#endif
 
 
     report(@"launchservices");
@@ -238,12 +192,6 @@ static NSDictionary<NSString *, NSString *> *WQMSeedContainerOverviewFixtures(vo
         [observations addObject:observation];
     }
 
-    // Identifiers are known before any measuring: write the evidence here so a
-    // slow device measurement cannot hide why a build reported no group.
-    [self writeDiagnosticReportForResult:result observations:observations
-                                 ownPath:ownGroupPath canonical:ownGroupCanonical
-                                  groups:ownGroupNames];
-
     report(@"measure");
     NSMutableArray<WQMContainerObservation *> *measured = [NSMutableArray array];
     NSDate *groupDeadline = [NSDate dateWithTimeIntervalSinceNow:WQMContainerGroupMeasureDeadlineSeconds];
@@ -346,218 +294,13 @@ static NSDictionary<NSString *, NSString *> *WQMSeedContainerOverviewFixtures(vo
     // empty is what keeps every other container honestly "ownership unknown".
     builder.membershipRecords = @{};
     result.overview = [builder build];
-    [self writeDiagnosticReportForResult:result observations:measured
-                                 ownPath:ownGroupPath canonical:ownGroupCanonical
-                                  groups:ownGroupNames];
     if (result.sources == WQMContainerSourceNone) {
         result.failureText = @"no-container-source";
     }
     return result;
 }
 
-- (NSDictionary<NSString *, id> *)probeSources
-{
-    NSMutableDictionary<NSString *, id> *probe = [NSMutableDictionary dictionary];
 
-    NSString *error = nil;
-    NSArray<NSString *> *direct = wq_list(@"/private/var/mobile/Containers/Shared/AppGroup", &error);
-    NSMutableArray<NSString *> *sample = [NSMutableArray array];
-    for (NSString *entry in direct) {
-        if (sample.count >= 5) break;
-        [sample addObject:entry.lastPathComponent];
-    }
-    probe[@"listAppGroupParent"] = @{ @"ok": @(direct != nil),
-                                      @"count": @(direct.count),
-                                      @"sample": sample,
-                                      @"error": error ?: @"" };
 
-    NSArray<NSString *> *lsPaths = wq_ls_container_paths(nil);
-    NSUInteger groups = 0, apps = 0, extensions = 0;
-    for (NSString *path in lsPaths) {
-        if ([path containsString:@"/Shared/AppGroup/"]) groups++;
-        else if ([path containsString:@"/Data/Application/"]) apps++;
-        else if ([path containsString:@"/Data/PluginKitPlugin/"]) extensions++;
-    }
-    probe[@"launchServices"] = @{ @"total": @(lsPaths.count), @"groups": @(groups),
-                                  @"apps": @(apps), @"extensions": @(extensions) };
-
-    // Can this process write inside other apps' group containers? Asked without
-    // touching them: access(2) goes through the same sandbox decision as open(2).
-    NSUInteger writable = 0;
-    NSMutableArray<NSString *> *writableSample = [NSMutableArray array];
-    for (NSString *path in wq_list(@"/private/var/mobile/Containers/Shared/AppGroup", NULL)) {
-        NSString *full = path.isAbsolutePath
-            ? path : [@"/private/var/mobile/Containers/Shared/AppGroup" stringByAppendingPathComponent:path];
-        if (access(full.fileSystemRepresentation, W_OK) != 0) continue;
-        writable++;
-        if (writableSample.count < 3) [writableSample addObject:full.lastPathComponent];
-    }
-    probe[@"groupWriteAccess"] = @{ @"writable": @(writable), @"sample": writableSample };
-
-    // access(2) is advisory: the sandbox can still refuse open(2). The only
-    // honest answer comes from creating one uniquely named file in a foreign
-    // container and unlinking it in the same breath.
-    NSString *ownRoot = [NSFileManager.defaultManager
-        containerURLForSecurityApplicationGroupIdentifier:wq_app_group()].path;
-    NSString *createdIn = @"";
-    int createdErrno = 0;
-    for (NSString *entry in wq_list(@"/private/var/mobile/Containers/Shared/AppGroup", NULL)) {
-        NSString *full = entry.isAbsolutePath
-            ? entry : [@"/private/var/mobile/Containers/Shared/AppGroup" stringByAppendingPathComponent:entry];
-        if (ownRoot.length && [WQCanonicalVarPath(full) isEqualToString:WQCanonicalVarPath(ownRoot)]) continue;
-        NSString *name = [NSString stringWithFormat:@".wq-write-probe-%@", NSUUID.UUID.UUIDString];
-        NSString *probePath = [full stringByAppendingPathComponent:name];
-        int fd = open(probePath.fileSystemRepresentation, O_CREAT | O_EXCL | O_WRONLY, 0600);
-        createdErrno = fd < 0 ? errno : 0;
-        if (fd >= 0) { close(fd); unlink(probePath.fileSystemRepresentation); }
-        createdIn = full.lastPathComponent;
-        break;
-    }
-    probe[@"foreignWriteProbe"] = @{ @"container": createdIn, @"errno": @(createdErrno) };
-
-    typedef void *(*cq_create_fn)(void);
-    typedef void (*cq_u64_fn)(void *, uint64_t);
-    typedef void (*cq_iterate_fn)(void *, bool (^)(void *));
-    typedef void (*cq_free_fn)(void *);
-    typedef const char *(*co_path_fn)(void *);
-    NSMutableDictionary<NSString *, id> *classes = [NSMutableDictionary dictionary];
-    void *mgr = dlopen("/usr/lib/system/libsystem_containermanager.dylib", RTLD_NOW | RTLD_LOCAL);
-    if (mgr) {
-        cq_create_fn create = (cq_create_fn)dlsym(mgr, "container_query_create");
-        cq_u64_fn setClass = (cq_u64_fn)dlsym(mgr, "container_query_set_class");
-        cq_iterate_fn iterate = (cq_iterate_fn)dlsym(mgr, "container_query_iterate_results_sync");
-        cq_free_fn freeQuery = (cq_free_fn)dlsym(mgr, "container_query_free");
-        co_path_fn getPath = (co_path_fn)dlsym(mgr, "container_object_get_path");
-        if (create && setClass && iterate && freeQuery && getPath) {
-            for (uint64_t cls = 1; cls <= 14; cls++) {
-                void *query = create();
-                if (!query) continue;
-                __block NSUInteger count = 0;
-                __block NSUInteger shared = 0;
-                setClass(query, cls);
-                iterate(query, ^bool(void *object) {
-                    const char *path = object ? getPath(object) : NULL;
-                    if (!path || !path[0]) return true;
-                    count++;
-                    if (strstr(path, "/Shared/AppGroup/")) shared++;
-                    return true;
-                });
-                freeQuery(query);
-                if (count) {
-                    classes[[NSString stringWithFormat:@"%llu", (unsigned long long)cls]] =
-                        @{ @"objects": @(count), @"shared": @(shared) };
-                }
-            }
-        }
-        dlclose(mgr);
-    }
-    probe[@"containerQueryClasses"] = classes;
-    return probe;
-}
-
-/// Opt-in evidence dump for a device install: when the defaults key
-/// `WQMContainerReport` is set (a launch argument is enough) the raw inputs and
-/// the resulting verdicts are written to the app's own Caches. `devicectl` can
-/// copy that container back, which is the only way to see why a build reports
-/// zero shared containers without a debugger attached.
-- (void)writeDiagnosticReportForResult:(WQMContainerOverviewResult *)result
-                          observations:(NSArray<WQMContainerObservation *> *)observations
-                               ownPath:(NSString *)ownPath
-                             canonical:(NSString *)canonical
-                                groups:(NSArray<NSString *> *)groups
-{
-    if (![NSUserDefaults.standardUserDefaults boolForKey:@"WQMContainerReport"]) return;
-    NSMutableDictionary<NSString *, id> *report = [NSMutableDictionary dictionary];
-    report[@"bundleIdentifier"] = NSBundle.mainBundle.bundleIdentifier ?: @"";
-    report[@"entitlementGroups"] = groups ?: @[];
-    report[@"ownGroupPath"] = ownPath ?: @"";
-    report[@"ownGroupCanonical"] = canonical ?: @"";
-    report[@"appGroupEntitled"] = @(result.appGroupEntitled);
-    report[@"sources"] = @(result.sources);
-    report[@"failureText"] = result.failureText ?: @"";
-    NSMutableArray<NSDictionary *> *observed = [NSMutableArray array];
-    for (WQMContainerObservation *observation in observations) {
-        [observed addObject:@{@"path": observation.path ?: @"",
-                              @"identifier": observation.identifier ?: @"",
-                              @"sizeKnown": @(observation.sizeKnown),
-                              @"readable": @(observation.readable)}];
-    }
-    report[@"observations"] = observed;
-    NSMutableArray<NSDictionary *> *entries = [NSMutableArray array];
-    for (WQMContainerEntry *entry in result.overview.entries) {
-        [entries addObject:@{@"kind": @(entry.kind),
-                             @"ownership": @(entry.ownership),
-                             @"evidence": @(entry.evidence),
-                             @"unknownReason": @(entry.unknownReason),
-                             @"identifier": entry.identifier ?: @"",
-                             @"path": entry.canonicalPath ?: @"",
-                             @"sizeKnown": @(entry.sizeKnown),
-                             @"readable": @(entry.readable)}];
-    }
-    report[@"entries"] = entries;
-    report[@"probe"] = [self probeSources];
-    NSString *caches = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES) firstObject];
-    NSString *path = [caches stringByAppendingPathComponent:@"container-report.json"];
-    NSData *data = [NSJSONSerialization dataWithJSONObject:report
-                                                   options:NSJSONWritingPrettyPrinted error:NULL];
-    [data writeToFile:path atomically:YES];
-}
-
-#if DEBUG
-/// One container per ownership state plus a host/extension pair and an orphan
-/// extension, so every section and footer can be exercised without a device.
-- (WQMContainerOverviewResult *)fixtureResult
-{
-    NSDictionary<NSString *, NSString *> *paths = WQMSeedContainerOverviewFixtures();
-    NSString *missing = [@"/private/var/mobile/Containers/Shared/AppGroup/"
-        stringByAppendingString:NSUUID.UUID.UUIDString];
-    NSString *orphan = [@"/private/var/mobile/Containers/Data/PluginKitPlugin/"
-        stringByAppendingString:NSUUID.UUID.UUIDString];
-
-    WQMContainerObservation *(^observe)(NSString *, NSString *, unsigned long long, BOOL, BOOL) =
-        ^WQMContainerObservation *(NSString *path, NSString *identifier, unsigned long long bytes,
-                                   BOOL sizeKnown, BOOL readable) {
-        struct stat st;
-        BOOL exists = lstat(path.fileSystemRepresentation, &st) == 0;
-        return [WQMContainerObservation observationWithPath:path identifier:identifier
-                                                  sizeBytes:bytes sizeKnown:sizeKnown
-                                                   readable:readable
-                                                     device:exists ? (unsigned long long)st.st_dev : 0
-                                                      inode:exists ? (unsigned long long)st.st_ino : 0];
-    };
-
-    WQMContainerOverviewBuilder *builder = [WQMContainerOverviewBuilder new];
-    builder.ownBundleIdentifier = @"com.example.one";
-    // com.example.social is installed as far as the overview knows, but the group
-    // named after it is still only a naming convention: no membership record.
-    NSString *unknownApp = [@"/private/var/mobile/Containers/Data/Application/"
-        stringByAppendingString:NSUUID.UUID.UUIDString];
-    builder.applicationContainers = @{@"com.example.one": paths[@"app"],
-                                      @"com.example.social": unknownApp};
-    builder.extensionContainers = @{@"com.example.one.share": paths[@"extension"],
-                                    @"com.example.orphan.widget": orphan};
-    builder.ownGroupIdentifiers = @[@"group.mumu.wqmanager"];
-    builder.membershipRecords = @{@"group.com.example.family": @[@"com.example.one", @"com.example.two"]};
-    builder.sharedGroupContainers = @[
-        observe(paths[@"own"], @"group.mumu.wqmanager", 24 * 1024, YES, YES),
-        observe(paths[@"family"], @"group.com.example.family", 148 * 1024, YES, YES),
-        observe(missing, @"group.com.example.social", 0, NO, NO),
-        observe([missing stringByAppendingString:@"/other"], @"group.com.example.unlisted", 0, NO, NO),
-    ];
-
-    builder.extensionObservations = @[
-        observe(paths[@"extension"], @"com.example.one.share", 5 * 1024, YES, YES),
-    ];
-
-    WQMContainerOverviewResult *result = [WQMContainerOverviewResult new];
-    result.overview = [builder build];
-    result.appGroupEntitled = YES;
-    result.entitlementGroups = @[@"group.mumu.wqmanager"];
-    result.sources = WQMContainerSourceOwnEntitlement | WQMContainerSourceContainerQuery
-                   | WQMContainerSourceLaunchServices;
-    result.limitedSizeCount = 0;
-    return result;
-}
-#endif
 
 @end

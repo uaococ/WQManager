@@ -11,7 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// Folders in our own sandbox (the Debug UI fixtures) need no grant; asking the
+// Folders in our own sandbox need no grant; asking the
 // container manager for one would only swap our own Caches for nothing.
 static BOOL WQMSafeTrashNeedsGrant(NSString *path)
 {

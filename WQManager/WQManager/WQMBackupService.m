@@ -232,15 +232,6 @@ static BOOL WQMSyncDirectory(NSString *path)
             if (borrowedPath) { wq_grant_release(borrowedPath); borrowedPath = nil; }
             if (operation) {
                 operation.status = backup ? WQMOperationStatusSuccess : WQMOperationStatusFailure;
-                operation.finishedAt = NSDate.date;
-                operation.backupPath = backup.path ?: operation.backupPath;
-                operation.bytes = backup.totalBytes;
-                operation.errorMessage = error.localizedDescription ?: @"";
-                if (backup && changedDuringBackup.count) {
-                    operation.message = [NSString stringWithFormat:
-                        WQML(@"BACKUP_CHANGED_DURING", @"%lu 个文件在备份期间一直在变化，备份里保存的是最后一次读到的版本。"),
-                        (unsigned long)changedDuringBackup.count];
-                }
                 [WQMOperationStore updateRecord:operation];
             }
             dispatch_async(dispatch_get_main_queue(), ^{ completion(backup, error); });
@@ -254,10 +245,7 @@ static BOOL WQMSyncDirectory(NSString *path)
         }
         operation = [WQMOperationStore beginOperation:
                      reason.length ? WQMOperationKindSafetyBackup : WQMOperationKindBackup
-                                               appName:app.displayName
                                       bundleIdentifier:app.bundleIdentifier];
-        operation.scope = descriptor.title;
-        operation.reason = reason ?: @"";
         [WQMOperationStore updateRecord:operation];
         if (!WQAppsSupportBundleIDValid(app.bundleIdentifier) ||
             !app.accessAvailable || !app.identityKnown) {

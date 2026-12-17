@@ -116,12 +116,6 @@ void WQMSettingsApplyMinimumRowHeight(UITableViewCell *cell)
 + (CGFloat)mediumRadius { return 20.0; }
 + (CGFloat)largeRadius { return 28.0; }
 
-+ (UIFont *)titleFont
-{
-    UIFontDescriptor *descriptor = [UIFontDescriptor preferredFontDescriptorWithTextStyle:UIFontTextStyleTitle2];
-    descriptor = [descriptor fontDescriptorWithSymbolicTraits:UIFontDescriptorTraitBold];
-    return [UIFont fontWithDescriptor:descriptor size:0];
-}
 
 + (BOOL)shouldReduceMotion { return UIAccessibilityIsReduceMotionEnabled(); }
 

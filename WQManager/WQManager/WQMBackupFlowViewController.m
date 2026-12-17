@@ -76,9 +76,6 @@ typedef NS_ENUM(NSInteger, WQMGuideState) {
 
 - (void)decideStart
 {
-#if DEBUG
-    if (self.debugStartPage.length) { [self debugStart]; return; }
-#endif
     __weak typeof(self) weakSelf = self;
     NSString *bundleID = _app.bundleIdentifier;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -501,42 +498,6 @@ typedef NS_ENUM(NSInteger, WQMGuideState) {
     [tick addAnimation:draw forKey:@"draw"];
 }
 
-#if DEBUG
-#pragma mark UI checks
-
-- (void)debugStart
-{
-    NSString *page = self.debugStartPage;
-    if ([page isEqualToString:@"first"]) [self showGuide:WQMGuideStateFirst];
-    else if ([page isEqualToString:@"running"]) [self showGuide:WQMGuideStateRunning];
-    else if ([page isEqualToString:@"progress"] || [page isEqualToString:@"done"]) [self debugProgressEndingInDone:[page isEqualToString:@"done"]];
-    else [self showStart];
-}
-
-/// The running page with the phases advancing on a timer, without any backup.
-- (void)debugProgressEndingInDone:(BOOL)toDone
-{
-    _started = [NSDate dateWithTimeIntervalSinceNow:-10];
-    [self showRunningPage];
-    __block double step = 0;
-    __weak typeof(self) weakSelf = self;
-    [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer *timer) {
-        typeof(self) self = weakSelf;
-        if (!self) { [timer invalidate]; return; }
-        step += 0.01;
-        [self phase:WQMBackupPhaseCopy fraction:MIN(1, step / 0.6)];
-        double check = MIN(1, MAX(0, (step - 0.3) / 0.5));
-        [self phase:WQMBackupPhaseCheck fraction:check];
-        if (check >= 1 || (!toDone && step >= 0.7)) {
-            [timer invalidate];
-            if (toDone) {
-                [self->_tipTimer invalidate];
-                [self showDoneWithBytes:1210000000 backup:nil];
-            }
-        }
-    }];
-}
-#endif
 
 #pragma mark Leaving
 

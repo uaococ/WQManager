@@ -1324,40 +1324,6 @@ static BOOL WQMBatchJobFinished(WQMBackupJob *job)
     }
 }
 
-#if DEBUG
-- (void)showRunForUIChecks:(NSString *)page
-{
-    NSUInteger count = [page hasSuffix:@"-16"] ? 16 : 4;
-    NSString *state = [page componentsSeparatedByString:@"-"].firstObject;
-    NSArray<NSNumber *> *sizes = @[@812, @364, @1200, @96, @540, @2100, @73, @410, @1600, @230, @688, @55, @920, @310, @1100, @148];
-    NSMutableArray<WQMBackupJob *> *jobs = [NSMutableArray new];
-    NSUInteger current = count > 4 ? 6 : 1;
-    for (NSUInteger index = 0; index < count; index++) {
-        WQMBackupJob *job = [WQMBackupJob new];
-        NSString *name = index ? [NSString stringWithFormat:@"示例 App %lu", (unsigned long)index + 1] : @"示例 App";
-        job.app = [[WQMAppModel alloc] initWithBundleIdentifier:[NSString stringWithFormat:@"com.example.app%lu", (unsigned long)index]
-                                                    displayName:name containerPath:@"" dataSize:0];
-        job.message = @"";
-        WQMBackupJobStatus status = WQMBackupJobSucceeded;
-        if ([state isEqualToString:@"run"]) status = index < current ? WQMBackupJobSucceeded : index == current ? WQMBackupJobRunning : WQMBackupJobPending;
-        if ([state isEqualToString:@"pause"]) status = index < count / 2 ? WQMBackupJobSucceeded : WQMBackupJobInterrupted;
-        if ([state isEqualToString:@"fail"] && index == 2) status = WQMBackupJobFailed;
-        job.status = status;
-        if (status == WQMBackupJobSucceeded) {
-            job.bytes = sizes[index].unsignedLongLongValue * 1000ULL * 1000ULL;
-            job.seconds = 3 + (double)(index * 7 % 40);
-        }
-        if (status == WQMBackupJobRunning) job.message = @"正在备份… 62%";
-        if (status == WQMBackupJobFailed) job.message = @"示例 App 3 还在运行。从多任务里划掉它，再点「重试」。";
-        [jobs addObject:job];
-    }
-    [_queue setJobsForUIChecks:jobs running:[state isEqualToString:@"run"] suspended:NO];
-    _showingRun = YES;
-    _wasRunning = _queue.running;
-    _currentJob = -1;
-    [self updateQueue];
-}
-#endif
 
 #pragma mark Table
 

@@ -26,10 +26,6 @@ extern NSNotificationName const WQMBackupStoreDidChangeNotification;
 // Restore compares it against a fresh load to reuse the safety backup's hashes
 // without re-reading every part.
 @property (nonatomic, copy, nullable) NSString *manifestFingerprint;
-/// A backup in the old format this version no longer opens (kept under the legacy
-/// _encrypted/<BackupID> folder): the fields above come from the registry, not from
-/// a manifest. It is listed so it can be deleted, and nothing else can be done with it.
-@property (nonatomic) BOOL unsupportedFormat;
 /// Checked against the registry each time the record is loaded.
 @property (nonatomic) WQMBackupOrigin origin;
 /// The RestoreID a safety backup was made for (manifest "SafetyFor"); nil otherwise.
@@ -51,9 +47,6 @@ extern NSNotificationName const WQMBackupStoreDidChangeNotification;
 /// origin are left to the caller.
 + (nullable instancetype)recordFromManifest:(NSDictionary *)manifest path:(NSString *)path
                                checkPayload:(BOOL)checkPayload error:(NSString *_Nullable *_Nullable)error;
-/// An old-format backup as the list shows it, from the registry; a placeholder
-/// when it is not registered. Nil when `path` is not one.
-+ (nullable instancetype)unsupportedRecordAtPath:(NSString *)path;
 
 @end
 
@@ -73,12 +66,6 @@ extern NSNotificationName const WQMBackupStoreDidChangeNotification;
 
 + (NSString *)backupRoot;
 + (NSArray<WQMBackupRecord *> *)allBackups;
-/// Whether `path` is a backup in the old, unsupported format (the legacy
-/// header.plist with Container = 1). Only used to list it for deletion.
-+ (BOOL)isUnsupportedBackupAtPath:(NSString *)path;
-/// SHA-256 (hex) of the legacy header.plist ‖ summary.enc: an old-format
-/// backup's fingerprint, so the registry row can be matched to it.
-+ (nullable NSString *)unsupportedFingerprintAtPath:(NSString *)path;
 /// Registers a backup this app just wrote.
 /// NO when it could not be recorded on disk.
 + (BOOL)registerBackup:(WQMBackupRecord *)record origin:(WQMBackupOrigin)origin safetyFor:(nullable NSString *)safetyFor;
@@ -86,12 +73,8 @@ extern NSNotificationName const WQMBackupStoreDidChangeNotification;
 /// housekeeping empties), then its registry row, then its files. An interruption leaves it
 /// either whole and listed or out of the library, never half deleted in it.
 + (BOOL)removeBackupAtPath:(NSString *)path error:(NSError *_Nullable *_Nullable)error;
-/// Backups moved in from 0.7.0 (library-relative "bundle/name") not yet registered
-/// are registered as legacy (decision 28).
-+ (void)adoptLegacyBackups:(NSArray<NSString *> *)relativePaths;
 + (BOOL)updateBackup:(WQMBackupRecord *)backup note:(NSString *)note
           protected:(BOOL)protectedBackup error:(NSError *_Nullable *_Nullable)error;
-+ (void)setBackupRootForTesting:(nullable NSString *)root;
 
 /// Groups records by Bundle ID, keeping each group's records newest first and
 /// ordering the groups by their most recent backup.

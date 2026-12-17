@@ -8,23 +8,6 @@
 
 @implementation WQMDataRefreshPlan
 
-+ (instancetype)planForRecords:(NSArray<WQMOperationRecord *> *)records
-{
-    NSMutableArray<NSString *> *identifiers = [NSMutableArray new];
-    WQMDataRefreshScope scope = WQMDataRefreshScopeNone;
-    for (WQMOperationRecord *record in records) {
-        WQMDataRefreshPlan *single = [self planForRecord:record];
-        scope |= single.scope;
-        for (NSString *identifier in single.bundleIdentifiers) {
-            if (![identifiers containsObject:identifier]) [identifiers addObject:identifier];
-        }
-    }
-    WQMDataRefreshPlan *plan = [self new];
-    plan.bundleIdentifiers = identifiers;
-    plan.scope = scope;
-    plan.requiresFullReload = NO;
-    return plan;
-}
 
 + (instancetype)planForRecord:(nullable WQMOperationRecord *)record
 {
@@ -59,6 +42,7 @@
             }
             break;
         case WQMOperationKindCleanCache:
+        case WQMOperationKindClearData:
             if (terminal) {
                 plan.scope |= WQMDataRefreshScopeAppData | WQMDataRefreshScopeStorage;
             }

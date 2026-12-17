@@ -128,15 +128,6 @@
         NSArray<WQMBackupRecord *> *all = [WQMBackupStore allBackups];
         NSArray<WQMBackupRecord *> *mine = [all filteredArrayUsingPredicate:
             [NSPredicate predicateWithFormat:@"bundleIdentifier == %@", bundleIdentifier]];
-#if DEBUG
-        // UI checks (SceneDelegate): the made-up backup named here shows as old format.
-        const char *unsupported = getenv("WQM_UI_BACKUP_PAGE_UNSUPPORTED");
-        if (unsupported) {
-            for (WQMBackupRecord *record in mine) {
-                if ([record.path.lastPathComponent isEqualToString:@(unsupported)]) record.unsupportedFormat = YES;
-            }
-        }
-#endif
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != self->_reloadGeneration) return;
             self->_backups = mine;

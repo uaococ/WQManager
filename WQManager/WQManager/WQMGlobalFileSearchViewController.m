@@ -433,14 +433,6 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     [self.tableView registerClass:WQMSearchResultCell.class forCellReuseIdentifier:@"global-search"];
     [self.tableView registerClass:WQMSearchEmptyCell.class forCellReuseIdentifier:@"global-search.blank"];
     [self buildHeader];
-#if DEBUG
-    // Screenshots of the results need a query without typing one.
-    NSString *fixtureQuery = NSProcessInfo.processInfo.environment[@"WQM_UI_SEARCH_QUERY"];
-    if (fixtureQuery.length) {
-        _searchField.text = fixtureQuery;
-        _query = [fixtureQuery copy];
-    }
-#endif
     self.refreshControl = [UIRefreshControl new];
     [self.refreshControl addTarget:self action:@selector(refreshPulled) forControlEvents:UIControlEventValueChanged];
     [self loadFiles];
@@ -746,8 +738,8 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 - (UIMenu *)sizeMenu
 {
     __weak typeof(self) weakSelf = self;
-    NSArray<NSNumber *> *values = @[@0, @(1ULL * 1024ULL * 1024ULL), @(10ULL * 1024ULL * 1024ULL),
-                                    @(100ULL * 1024ULL * 1024ULL)];
+    NSArray<NSNumber *> *values = @[@0, @(1ULL * 1000ULL * 1000ULL), @(10ULL * 1000ULL * 1000ULL),
+                                    @(100ULL * 1000ULL * 1000ULL)];
     NSMutableArray<UIAction *> *actions = [NSMutableArray new];
     for (NSNumber *value in values) {
         unsigned long long bytes = value.unsignedLongLongValue;

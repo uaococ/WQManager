@@ -13,8 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Change between the newest sample and the first sample at or after the
 /// window start. nil when the series has only one sample inside the window.
 + (nullable NSNumber *)changeForApp:(WQMAppModel *)app overDays:(NSInteger)days;
-+ (void)setStoragePathForTesting:(nullable NSString *)path;
-/// Drops every recorded snapshot. UI fixtures call this so a run starts from a
+/// Drops every recorded snapshot.
 /// known history instead of whatever an earlier run left in the container.
 + (void)resetHistory;
 @end

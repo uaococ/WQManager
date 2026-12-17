@@ -142,14 +142,6 @@ typedef NS_ENUM(NSInteger, WQMDetailAppState) {
 - (void)viewDidAppear:(BOOL)animated
 {
     [super viewDidAppear:animated];
-#if DEBUG
-    // UI checks: WQM_UI_BACKUP_DETAIL_SCROLL=bottom shows the lower half of the page.
-    if (getenv("WQM_UI_BACKUP_DETAIL_SCROLL")) {
-        [self.view layoutIfNeeded];
-        CGFloat bottom = _scroll.contentSize.height - _scroll.bounds.size.height + _scroll.adjustedContentInset.bottom;
-        [_scroll setContentOffset:CGPointMake(0, MAX(bottom, -_scroll.adjustedContentInset.top)) animated:NO];
-    }
-#endif
 }
 
 - (void)viewDidLayoutSubviews
@@ -192,15 +184,6 @@ typedef NS_ENUM(NSInteger, WQMDetailAppState) {
             [versions addObject:record];
             if (same) fresh = record;
         }
-#if DEBUG
-        // UI checks (SceneDelegate): the made-up backup named here shows as old format.
-        const char *unsupported = getenv("WQM_UI_BACKUP_PAGE_UNSUPPORTED");
-        if (unsupported) {
-            for (WQMBackupRecord *record in versions) {
-                if ([record.path.lastPathComponent isEqualToString:@(unsupported)]) record.unsupportedFormat = YES;
-            }
-        }
-#endif
         NSArray *state = fresh ? WQMBackupVerificationStates(@[fresh])[fresh.path] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != self->_reloadGeneration) return;
@@ -221,22 +204,6 @@ typedef NS_ENUM(NSInteger, WQMDetailAppState) {
 /// A backup only knows a bundle identifier: find the app on the device before it can be restored into.
 - (void)locateApp
 {
-#if DEBUG
-    // UI checks: WQM_UI_BACKUP_DETAIL_APP=found|missing|locating instead of looking on the device.
-    const char *debugState = getenv("WQM_UI_BACKUP_DETAIL_APP");
-    if (debugState) {
-        NSString *state = @(debugState);
-        if ([state isEqualToString:@"found"]) {
-            _app = [[WQMAppModel alloc] initWithBundleIdentifier:_backup.bundleIdentifier displayName:_backup.displayName
-                                                   containerPath:@"" dataSize:0];
-            _appState = WQMDetailAppStateFound;
-        } else {
-            _appState = [state isEqualToString:@"missing"] ? WQMDetailAppStateMissing : WQMDetailAppStateLocating;
-        }
-        [self rebuild];
-        return;
-    }
-#endif
     [_locating cancel];
     WQScanCancellation *token = [WQScanCancellation new];
     _locating = token;
@@ -440,10 +407,6 @@ static UIView *WQMDetailChip(NSString *text, NSString *_Nullable symbol, UIColor
     UILabel *size = WQMFlowLabel(sizeLine, 14, UIFontWeightRegular, WQMTheme.textSecondaryColor);
 
     NSMutableArray<UIView *> *chips = [NSMutableArray new];
-    if (_backup.unsupportedFormat) {
-        [chips addObject:WQMDetailChip(WQML(@"BACKUP_UNSUPPORTED_FORMAT", @"不支持的旧格式"),
-                                       @"exclamationmark.triangle.fill", UIColor.systemRedColor, YES)];
-    }
     switch (_backup.origin) {
         case WQMBackupOriginImported:
         case WQMBackupOriginUnverified:
@@ -451,9 +414,6 @@ static UIView *WQMDetailChip(NSString *text, NSString *_Nullable symbol, UIColor
             break;
         case WQMBackupOriginSafety:
             [chips addObject:WQMDetailChip(WQML(@"WORKBENCH_TAG_SAFETY", @"恢复前自动保存"), @"checkmark.shield.fill", UIColor.systemGreenColor, YES)];
-            break;
-        case WQMBackupOriginLegacy:
-            [chips addObject:WQMDetailChip(WQML(@"BACKUP_DETAIL_SOURCE_LEGACY", @"从 0.7.0 迁入"), nil, WQMTheme.textSecondaryColor, NO)];
             break;
         case WQMBackupOriginLocal:
             [chips addObject:WQMDetailChip(WQML(@"BACKUP_DETAIL_SOURCE_LOCAL", @"这台手机"), nil, WQMTheme.textSecondaryColor, NO)];
@@ -790,7 +750,6 @@ static UIView *WQMDetailChip(NSString *text, NSString *_Nullable symbol, UIColor
     switch (_backup.origin) {
         case WQMBackupOriginLocal: source = WQML(@"BACKUP_DETAIL_SOURCE_LOCAL", @"这台手机"); break;
         case WQMBackupOriginSafety: source = WQML(@"BACKUP_DETAIL_SOURCE_SAFETY", @"这台手机 · 恢复前自动保存"); break;
-        case WQMBackupOriginLegacy: source = WQML(@"BACKUP_DETAIL_SOURCE_LEGACY", @"从 0.7.0 迁入"); break;
         case WQMBackupOriginImported:
         case WQMBackupOriginUnverified:
             source = [self kindText:WQMBackupTimelineKindDoubtful];
@@ -809,11 +768,6 @@ static UIView *WQMDetailChip(NSString *text, NSString *_Nullable symbol, UIColor
         @[WQML(@"BACKUP_DETAIL_INFO_SYSTEM", @"系统"), system, WQMTheme.textPrimaryColor],
         @[WQML(@"BACKUP_DETAIL_INFO_LOCATION", @"位置"), [self locationText], WQMTheme.textPrimaryColor],
         nil];
-    if (_backup.unsupportedFormat) {
-        [pairs insertObject:@[WQML(@"BACKUP_DETAIL_INFO_FORMAT", @"格式"),
-                              WQML(@"BACKUP_UNSUPPORTED_DETAIL", @"旧格式备份已不支持，无法恢复，只能删除。"),
-                              UIColor.systemRedColor] atIndex:3];
-    }
     NSMutableArray<UIView *> *rows = [NSMutableArray new];
     for (NSArray *pair in pairs) {
         BOOL location = pair == pairs.lastObject;

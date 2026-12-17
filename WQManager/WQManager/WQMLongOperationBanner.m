@@ -5,16 +5,7 @@
 @interface WQMBannerWindow : UIWindow
 @end
 
-#if DEBUG
-// XCUITest waits for animations, and a spinning indicator never settles, so a
-// fixture run could not tap the tab bar while an operation was in flight.
-static BOOL WQMBannerHidesSpinner(void)
-{
-    return [NSProcessInfo.processInfo.environment[@"WQM_UI_FIXTURES"] boolValue];
-}
-#else
 static BOOL WQMBannerHidesSpinner(void) { return NO; }
-#endif
 
 @implementation WQMBannerWindow
 
@@ -152,14 +143,6 @@ static BOOL WQMBannerHidesSpinner(void) { return NO; }
             } completion:nil];
         }
     }
-#if DEBUG
-    if (getenv("WQM_BANNER_EXPAND_DEMO")) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            [self setExpanded:YES animated:YES];
-        });
-    }
-#endif
 }
 
 - (void)updateStatus:(NSString *)status

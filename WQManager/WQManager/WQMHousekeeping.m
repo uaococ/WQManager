@@ -9,10 +9,8 @@
     NSString *stagingRoot = WQMBackupStorage.stagingPath;
     NSString *recoveryRoot = WQMBackupStorage.recoveryPath;
     NSString *temporaryRoot = NSTemporaryDirectory();
-    NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
     NSDate *launched = NSDate.date;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        [self removeLegacyDiagnosticsIn:documents];
         [self removeStagingIn:stagingRoot keepingFor:recoveryRoot changedBefore:launched];
         // Copies staged for viewing are only for while they are open: none
         // survives the app being closed.
@@ -30,8 +28,7 @@
                     maxAge:(NSTimeInterval)maxAge
 {
     if (maxAge < 0) maxAge = 0;
-    // Interrupted backups leave their copy in the staging area, and the upgrade
-    // from 0.7.0 moved the ones it found there too.
+    // Interrupted backups leave their copy in the staging area.
     [self sweepDirectory:stagingRoot prefix:@"." suffix:nil maxAge:maxAge];
     // Interrupted journal writes and finished-but-unremoved journals.
     [self sweepDirectory:recoveryRoot prefix:@"." suffix:@".journal" maxAge:maxAge];
@@ -87,20 +84,6 @@
         if ([modified isKindOfClass:NSDate.class] && [modified compare:cutoff] == NSOrderedAscending) {
             [fm removeItemAtPath:path error:nil];
         }
-    }
-}
-
-+ (void)removeLegacyDiagnosticsIn:(NSString *)documents
-{
-    if (!documents.length) return;
-    NSFileManager *fm = NSFileManager.defaultManager;
-    for (NSString *name in [fm contentsOfDirectoryAtPath:documents error:nil] ?: @[]) {
-        BOOL diagnostic = [name isEqualToString:@"perf-latest.log"] || [name isEqualToString:@"scan-diag-latest.log"] ||
-            [name isEqualToString:@"icon-cache-sample.isdata"] ||
-            ([name hasPrefix:@"icon-diag-"] && [name hasSuffix:@".log"]) ||
-            ([name hasPrefix:@"icon-dump-"] && [name hasSuffix:@".bin"]) ||
-            ([name hasPrefix:@"icon-result-"] && [name hasSuffix:@".png"]);
-        if (diagnostic) [fm removeItemAtPath:[documents stringByAppendingPathComponent:name] error:nil];
     }
 }
 

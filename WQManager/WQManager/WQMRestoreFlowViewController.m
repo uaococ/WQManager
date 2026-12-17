@@ -135,20 +135,6 @@ static UIStackView *WQMRestoreCard(NSArray<UIView *> *rows)
     return self;
 }
 
-#if DEBUG
-- (instancetype)initForDebugWithAppName:(NSString *)name
-{
-    self = [super initWithNibName:nil bundle:nil];
-    if (!self) return nil;
-    _appName = name;
-    _bundleID = @"com.example.app";
-    _timeText = [self timeText:[NSDate dateWithTimeIntervalSinceNow:-600]];
-    _parts = @[@"Library", @"Documents"];
-    _presentParts = [NSSet setWithArray:_parts];
-    [self prepareSheet];
-    return self;
-}
-#endif
 
 - (void)prepareSheet
 {
@@ -171,9 +157,6 @@ static UIStackView *WQMRestoreCard(NSArray<UIView *> *rows)
     [super viewDidLoad];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appBecameActive)
                                                name:UIApplicationDidBecomeActiveNotification object:nil];
-#if DEBUG
-    if (self.debugStartPage.length) { [self debugStart]; return; }
-#endif
     [self checkRunStateThenShow];
 }
 
@@ -686,40 +669,5 @@ static UIStackView *WQMRestoreCard(NSArray<UIView *> *rows)
     if (finish) finish(_succeeded);
 }
 
-#if DEBUG
-#pragma mark UI checks
-
-- (void)debugStart
-{
-    NSString *page = self.debugStartPage;
-    if ([page isEqualToString:@"running"]) { _runCheck = WQMRestoreRunCheckRunning; [self showConfirm]; }
-    else if ([page isEqualToString:@"unknown"]) { _runCheck = WQMRestoreRunCheckUnknown; [self showConfirm]; }
-    else if ([page isEqualToString:@"repair"]) {
-        _repair = @{@"BundleID": _bundleID, @"DisplayName": _appName, @"Parts": _parts,
-                    @"SafetyCreated": [NSDate dateWithTimeIntervalSinceNow:-900], @"SafetyBytes": @(89000000)};
-        [self showConfirm];
-    }
-    else if ([page isEqualToString:@"progress"]) [self debugProgress];
-    else if ([page isEqualToString:@"ok"] || [page isEqualToString:@"back"] || [page isEqualToString:@"no"]) {
-        _started = [NSDate dateWithTimeIntervalSinceNow:-21];
-        WQMRestoreOutcome outcome = [page isEqualToString:@"ok"] ? WQMRestoreOutcomeRestored
-                                  : [page isEqualToString:@"back"] ? WQMRestoreOutcomeRolledBack : WQMRestoreOutcomeNotStarted;
-        [self showResultFor:outcome reason:[page isEqualToString:@"back"]
-            ? @"写入 Library 时出错（空间不足）。清理出空间后可以再试。"
-            : @"保存当前数据之后，App 的数据又变了，它可能还在后台运行。从多任务里划掉它，再试一次。"];
-    }
-    else [self showConfirm];
-}
-
-- (void)debugProgress
-{
-    NSArray<NSNumber *> *stages = @[@(WQMRestoreStageSafety), @(WQMRestoreStageWrite), @(WQMRestoreStageCheck)];
-    NSMutableArray<NSString *> *names = [NSMutableArray new];
-    for (NSNumber *stage in stages) [names addObject:[self stageName:(WQMRestoreStage)stage.integerValue]];
-    [self showRunningPageWithTitle:WQML(@"RESTORE_PROGRESS_TITLE", @"正在恢复") stages:stages names:names];
-    [self stage:(WQMRestoreStage)stages[0].integerValue fraction:1];
-    [self stage:(WQMRestoreStage)stages[1].integerValue fraction:0.45];
-}
-#endif
 
 @end

@@ -15,7 +15,6 @@
 #import "WQMLanguageManager.h"
 #import "WQMTheme.h"
 #import "WQAccess.h"
-#import "WQMFrameProbe.h"
 #import "WQMCardListCell.h"
 
 static const CGFloat kWQMPickerIconSide = 44;
@@ -203,9 +202,6 @@ static const CGFloat kWQMPickerIconSide = 44;
 @property (nonatomic, strong, nullable) WQScanCancellation *scanCancellation;
 @property (nonatomic, strong) UISearchBar *searchBar;
 @property (nonatomic, strong) UILabel *countLabel;
-#if DEBUG
-@property (nonatomic, strong, nullable) WQMFrameProbe *frameProbe;
-#endif
 
 @end
 
@@ -261,9 +257,6 @@ static const CGFloat kWQMPickerIconSide = 44;
 
 
     [self loadCachedApps];
-#if DEBUG
-    self.frameProbe = [WQMFrameProbe probeForScrollView:self.tableView name:@"picker"];
-#endif
 }
 
 - (void)viewDidDisappear:(BOOL)animated
@@ -277,34 +270,9 @@ static const CGFloat kWQMPickerIconSide = 44;
 {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_scanCancellation cancel];
-#if DEBUG
-    [_frameProbe stop];
-#endif
 }
 
 #pragma mark - Data
-
-/// UI checks and scrolling measurements: WQM_UI_PICKER_APPS=<n> lists n made-up apps (示例 App 1…n)
-/// instead of the device's.
-static NSArray<WQMAppModel *> *WQMPickerDebugApps(void)
-{
-#if DEBUG
-    const char *count = getenv("WQM_UI_PICKER_APPS");
-    if (!count) return nil;
-    NSMutableArray<WQMAppModel *> *apps = [NSMutableArray new];
-    for (int index = 1; index <= atoi(count); index++) {
-        WQMAppModel *app = [[WQMAppModel alloc] initWithBundleIdentifier:[NSString stringWithFormat:@"com.example.app%d", index]
-                                                             displayName:[NSString stringWithFormat:@"示例 App %d", index]
-                                                           containerPath:@""
-                                                                dataSize:(unsigned long long)(21e9 / (index * 0.9 + 0.1))];
-        app.sizeKnown = YES;
-        [apps addObject:app];
-    }
-    return apps;
-#else
-    return nil;
-#endif
-}
 
 /// The backups of every app, read once as the page opens: @[count, newest date] by Bundle ID.
 static NSDictionary<NSString *, NSArray *> *WQMPickerBackupsByApp(void)
@@ -322,11 +290,8 @@ static NSDictionary<NSString *, NSArray *> *WQMPickerBackupsByApp(void)
 {
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSArray<WQMAppModel *> *apps = WQMPickerDebugApps();
-        if (!apps) {
-            WQMAppCacheSnapshot *snapshot = [WQMAppCache load];
-            apps = [WQMAppModel apps:snapshot.apps ?: @[] sortedByOrder:WQMAppSortOrderSizeDescending];
-        }
+        WQMAppCacheSnapshot *snapshot = [WQMAppCache load];
+        NSArray<WQMAppModel *> *apps = [WQMAppModel apps:snapshot.apps ?: @[] sortedByOrder:WQMAppSortOrderSizeDescending];
         // Worked out here once, so the first letters typed in the search do not stall the list.
         for (WQMAppModel *app in apps) (void)app.searchInitials;
         NSDictionary *backups = WQMPickerBackupsByApp();

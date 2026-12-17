@@ -28,8 +28,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) unsigned long long trashBytes;
 @property (nonatomic) NSUInteger trashItemCount;
 
-- (NSString *)dataLine;
-- (NSString *)growthLine;
 
 /// 面板头部的紧凑瓦片用：只给数值，不带「已有…」这类长句。
 - (NSString *)compactDataValue;

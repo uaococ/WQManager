@@ -532,11 +532,7 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
                                                   status:nil cancelHandler:nil]) return;
     WQMOperationRecord *operation = [WQMOperationStore
         beginOperation:WQMOperationKindRestoreFiles
-               appName:WQMTrashAppName(item.bundleIdentifier)
       bundleIdentifier:(item.bundleIdentifier ?: @"")];
-    operation.scope = item.backupRelativePath ?: item.path;
-    operation.safetyBackupPath = item.path;
-    operation.bytes = item.bytes;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSError *error = nil;
         BOOL ok = [WQMBackupArchiveService restoreTrashedBackup:item error:&error];
@@ -544,9 +540,6 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
             [WQMLongOperationBanner.shared hide];
             [self reloadTrash];
             operation.status = ok ? WQMOperationStatusSuccess : WQMOperationStatusFailure;
-            operation.message = ok ? WQML(@"LENS_TRASH_RESTORED", @"已还原") : @"";
-            operation.errorMessage = ok ? @"" : error.localizedDescription ?: @"";
-            operation.finishedAt = NSDate.date;
             [WQMOperationStore updateRecord:operation];
             if (ok) {
                 [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
@@ -616,19 +609,13 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
     // 用户能在记录页看到自己还原了什么，应用页的体积也会因此重扫。
     WQMOperationRecord *operation = [WQMOperationStore
         beginOperation:WQMOperationKindRestoreFiles
-               appName:WQMTrashAppName(item.bundleIdentifier)
       bundleIdentifier:(item.bundleIdentifier ?: @"")];
-    operation.scope = (item.originalPath.length ? item.originalPath : item.path);
-    operation.safetyBackupPath = item.path;
-    operation.bytes = item.bytes;
     BOOL ok = [WQMTrashStore restoreItem:item error:&error];
     if (item.containerPath.length) wq_drop_grant(item.containerPath);
     [WQMLongOperationBanner.shared hide];
     [self reloadTrash];
     if (ok) {
         operation.status = WQMOperationStatusSuccess;
-        operation.message = WQML(@"LENS_TRASH_RESTORED", @"已还原");
-        operation.finishedAt = NSDate.date;
         [WQMOperationStore updateRecord:operation];
         [self presentMessage:WQML(@"LENS_TRASH_RESTORED", @"已还原") body:item.name];
         return;
@@ -650,8 +637,6 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
             break;
     }
     operation.status = WQMOperationStatusFailure;
-    operation.errorMessage = reason;
-    operation.finishedAt = NSDate.date;
     [WQMOperationStore updateRecord:operation];
     [self presentMessage:WQML(@"LENS_TRASH_FAILED", @"还原失败") body:reason];
 }

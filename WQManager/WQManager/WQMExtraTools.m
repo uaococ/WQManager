@@ -323,8 +323,7 @@ BOOL wqm_token_covers_path(NSString *path)
             if (completion) completion(NO);
             return;
         }
-        NSString *size = [NSByteCountFormatter stringFromByteCount:(long long)item.bytes
-                                                          countStyle:NSByteCountFormatterCountStyleFile];
+        NSString *size = WQMFormatBytes(item.bytes);
         UIAlertController *alert = [UIAlertController
             alertControllerWithTitle:[NSString stringWithFormat:
                 WQML(@"CLEAR_APP_CACHE_TITLE", @"清空 %@ 的缓存？"), name ?: @""]
@@ -381,6 +380,8 @@ BOOL wqm_token_covers_path(NSString *path)
                                               style:UIAlertActionStyleDestructive
                                             handler:^(__unused UIAlertAction *action) {
         NSString *container = app.containerPath;
+        WQMOperationRecord *operation = [WQMOperationStore beginOperation:WQMOperationKindClearData
+                                                         bundleIdentifier:app.bundleIdentifier];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             BOOL borrowed = wq_grant_acquire(container);
             BOOL ok = YES;
@@ -393,6 +394,8 @@ BOOL wqm_token_covers_path(NSString *path)
                 }
             }
             if (borrowed) wq_grant_release(container);
+            operation.status = ok ? WQMOperationStatusSuccess : WQMOperationStatusFailure;
+            [WQMOperationStore updateRecord:operation];
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (ok) {
                     [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];

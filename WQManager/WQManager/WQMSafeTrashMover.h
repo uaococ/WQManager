@@ -49,7 +49,7 @@ typedef NS_ENUM(NSInteger, WQMSafeTrashAppsState) {
 @property (nonatomic, readonly) dev_t device;
 @property (nonatomic, readonly) ino_t inode;
 /// Container-manager identifier the folder must still report. Nil skips that
-/// check; only the Debug UI fixtures, which have no such metadata, pass nil.
+/// check; callers with no such metadata pass nil.
 @property (nonatomic, copy, readonly, nullable) NSString *identifier;
 /// Apps that must not be running while items move out or back.
 @property (nonatomic, copy, readonly) NSArray<NSString *> *runningBundleIdentifiers;

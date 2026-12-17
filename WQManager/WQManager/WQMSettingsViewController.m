@@ -609,7 +609,6 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
 
 @implementation WQMSettingsViewController {
     NSString *_versionText;
-    BOOL _presentedFixtureTrash;
     WQMSettingsOverviewView *_overview;
     BOOL _stateLoaded;
     BOOL _didEnter;
@@ -707,30 +706,6 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
 - (void)viewDidAppear:(BOOL)animated
 {
     [super viewDidAppear:animated];
-#if DEBUG
-    if ([NSProcessInfo.processInfo.environment[@"WQM_UI_TRASH"] boolValue] && !_presentedFixtureTrash) {
-        _presentedFixtureTrash = YES;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            if ([NSProcessInfo.processInfo.environment[@"WQM_UI_TRASH_EMPTY"] boolValue]) {
-                [WQMTrashStore emptyAll];
-            }
-            UIViewController *trash = [WQMTrashViewController new];
-            trash.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
-            [self.navigationController pushViewController:trash animated:NO];
-        });
-    }
-#endif
-#if DEBUG
-    if ([NSProcessInfo.processInfo.environment[@"WQM_UI_SETTINGS_SCROLL"] boolValue]) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            CGFloat bottom = self.tableView.contentSize.height - self.tableView.bounds.size.height
-                           + self.tableView.adjustedContentInset.bottom + 96;
-            if (bottom > 0) [self.tableView setContentOffset:CGPointMake(0, bottom) animated:NO];
-        });
-    }
-#endif
 }
 
 - (void)reloadState
@@ -866,6 +841,8 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
                                             handler:^(__unused UIAlertAction *action) {
         [WQMAppCache clear];
         [WQMAppIconService clearCache];
+        [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
+        [WQMAlertPresenter showToast:@"已清除索引和缓存"];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }

@@ -115,10 +115,6 @@
     _running = YES;
     [self next]; return YES;
 }
-- (BOOL)retryFailures
-{
-    return [self retryFailuresOf:nil];
-}
 - (BOOL)retryFailuresOf:(NSSet<NSString *> *)bundleIdentifiers
 {
     NSAssert(NSThread.isMainThread, @"Queue is main-thread owned");
@@ -132,15 +128,6 @@
     if (!found || ![self persist]) return NO;
     _running = YES; [self next]; return YES;
 }
-#if DEBUG
-- (void)setJobsForUIChecks:(NSArray<WQMBackupJob *> *)jobs running:(BOOL)running suspended:(BOOL)suspended
-{
-    _jobs = [jobs copy];
-    _running = running;
-    _suspended = suspended;
-    _scope = WQMBackupScopeQuick;
-}
-#endif
 - (void)stopRemaining
 {
     NSAssert(NSThread.isMainThread, @"Queue is main-thread owned");

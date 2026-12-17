@@ -10,25 +10,7 @@
 
 @implementation WQMAppPanelSummary
 
-- (NSString *)dataLine
-{
-    if (!_sizeKnown) return WQML(@"APP_OVERVIEW_DATA_UNKNOWN", @"数据大小未知");
-    // 行标题已经写了「数据」，这里只放数值，避免「数据 数据 12.6 GB」。
-    return WQMFormatBytes(_dataBytes);
-}
 
-- (NSString *)growthLine
-{
-    if (!_sevenDayChange) return WQML(@"APP_OVERVIEW_GROWTH_UNKNOWN", @"最近 7 天还没有对比样本");
-    long long change = _sevenDayChange.longLongValue;
-    if (change == 0) return WQML(@"APP_OVERVIEW_GROWTH_FLAT", @"最近 7 天没有明显变化");
-    if (change > 0) {
-        return [NSString stringWithFormat:WQML(@"APP_OVERVIEW_GROWTH_UP", @"最近 7 天增加 %@"),
-                WQMFormatBytes((unsigned long long)change)];
-    }
-    return [NSString stringWithFormat:WQML(@"APP_OVERVIEW_GROWTH_DOWN", @"最近 7 天减少 %@"),
-            WQMFormatBytes((unsigned long long)(-change))];
-}
 
 
 

@@ -3,7 +3,7 @@
 #import "WQMTheme.h"
 
 /// Apps at or above this size are picked by "50 MB 以上".
-const unsigned long long kWQMCleanLargeBytes = 50ULL * 1024 * 1024;
+const unsigned long long kWQMCleanLargeBytes = 50ULL * 1000 * 1000;
 
 /// The green of selection: the tab bar's selected colour.
 UIColor *WQMCleanAccentColor(void)

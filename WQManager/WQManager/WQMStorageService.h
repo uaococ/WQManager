@@ -47,8 +47,6 @@ typedef NS_OPTIONS(NSUInteger, WQMStorageCleanupOptions) {
                               excluding:(NSSet<NSString *> *)protectedPaths
                             deletedBytes:(nullable unsigned long long *)deletedBytes;
 
-+ (void)setRootsForTesting:(nullable NSString *)backupRoot
-             temporaryRoot:(nullable NSString *)temporaryRoot;
 
 @end
 

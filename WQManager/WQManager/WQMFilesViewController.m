@@ -212,11 +212,11 @@
     }
     UIAlertController *filter = [UIAlertController alertControllerWithTitle:WQML(@"FILE_FILTER", @"筛选") message:WQML(@"FILE_FILTER_MESSAGE", @"扩展名可留空；最小大小以 MB 为单位。") preferredStyle:UIAlertControllerStyleAlert];
     [filter addTextFieldWithConfigurationHandler:^(UITextField *field) { field.placeholder = WQML(@"FILE_EXTENSION", @"扩展名，例如 mp4"); field.text = self->_extension; field.autocapitalizationType = UITextAutocapitalizationTypeNone; }];
-    [filter addTextFieldWithConfigurationHandler:^(UITextField *field) { field.placeholder = WQML(@"FILE_MINIMUM_MB", @"最小大小（MB）"); field.keyboardType = UIKeyboardTypeNumberPad; field.text = self->_minimum ? [NSString stringWithFormat:@"%llu", self->_minimum / (1024 * 1024)] : @""; }];
+    [filter addTextFieldWithConfigurationHandler:^(UITextField *field) { field.placeholder = WQML(@"FILE_MINIMUM_MB", @"最小大小（MB）"); field.keyboardType = UIKeyboardTypeNumberPad; field.text = self->_minimum ? [NSString stringWithFormat:@"%llu", self->_minimum / (1000 * 1000)] : @""; }];
     [filter addAction:[UIAlertAction actionWithTitle:WQML(@"CANCEL", @"取消") style:UIAlertActionStyleCancel handler:nil]];
     [filter addAction:[UIAlertAction actionWithTitle:WQML(@"OK", @"确定") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         self->_extension = [filter.textFields[0].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        self->_minimum = MIN(1000000LL, MAX(0LL, filter.textFields[1].text.longLongValue)) * 1024ULL * 1024ULL;
+        self->_minimum = MIN(1000000LL, MAX(0LL, filter.textFields[1].text.longLongValue)) * 1000ULL * 1000ULL;
         [self applyQuery];
     }]];
     [self presentViewController:filter animated:YES completion:nil];

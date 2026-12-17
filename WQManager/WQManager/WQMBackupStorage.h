@@ -21,11 +21,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (class, nonatomic, readonly) NSString *registryPath;
 @property (class, nonatomic, readonly) NSString *trashPath;
 
-/// Where 0.7.0 kept backups and restore journals (Documents/AppBackups and
-/// Documents/RestoreRecovery). Only the upgrade reads them.
-@property (class, nonatomic, readonly) NSString *legacyLibraryPath;
-@property (class, nonatomic, readonly) NSString *legacyRecoveryPath;
-
 /// Every folder the file browser must not write into.
 @property (class, nonatomic, readonly) NSArray<NSString *> *protectedRoots;
 
@@ -36,14 +31,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// A path to save: "backups:<relative>", "recovery:…", "staging:…" or "trash:…"
 /// for anything inside those places; any other path unchanged.
 + (NSString *)storedPathForPath:(NSString *)path;
-/// The current absolute path of a saved one. Also reads the absolute paths
-/// 0.7.0 saved under Documents/AppBackups, Documents/RestoreRecovery and the
-/// recycle bin's old SpaceLensTrash folder.
+/// The current absolute path of a saved one.
 + (NSString *)resolvedPathForStoredPath:(NSString *)stored;
-
-/// Tests: a folder standing in for the app's home (holding Documents and
-/// Library). The environment variable WQM_STORAGE_HOME does the same.
-+ (void)setHomeForTesting:(nullable NSString *)home;
 
 @end
 

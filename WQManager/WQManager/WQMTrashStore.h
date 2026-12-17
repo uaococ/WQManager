@@ -26,13 +26,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// before this was stored; empty when no app is known to use the container.
 @property (nonatomic, copy, nullable) NSArray<NSString *> *owners;
 /// A whole backup moved here from the library: where it sat in the library
-/// ("bundle/name", or "_encrypted/<BackupID>" for an old-format backup), so it
+/// ("bundle/name"), so it
 /// goes back into the library as it is now, wherever that is. Nil for
 /// ordinary files.
 @property (nonatomic, copy, nullable) NSString *backupRelativePath;
-/// The backup is in the old, unsupported format (legacy manifest key
-/// @"BackupEncrypted").
-@property (nonatomic) BOOL backupUnsupportedFormat;
 /// The backup's registry row as it was when it was moved here, put back on
 /// restore once the fingerprint still matches. Nil when it had no row.
 @property (nonatomic, copy, nullable) NSDictionary<NSString *, id> *backupRegistryEntry;
@@ -57,7 +54,6 @@ NS_ASSUME_NONNULL_BEGIN
 extern NSString *const WQMTrashItemKindKey;
 extern NSString *const WQMTrashItemKindBackup;
 extern NSString *const WQMTrashItemBackupRelativePathKey;
-extern NSString *const WQMTrashItemBackupUnsupportedFormatKey;
 extern NSString *const WQMTrashItemBackupRegistryEntryKey;
 
 /// Error codes of +restoreItem:error: (domain WQMTrashStoreErrorDomain).

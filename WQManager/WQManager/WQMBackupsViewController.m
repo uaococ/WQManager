@@ -494,13 +494,6 @@ static NSString *WQMBackupsItemKey(WQMBackupsItem *item)
                                                name:WQMBackupStoreDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(contentSizeDidChange)
                                                name:UIContentSizeCategoryDidChangeNotification object:nil];
-#if DEBUG
-    NSString *fixtureQuery = [NSProcessInfo.processInfo.environment[@"WQM_UI_BACKUP_QUERY"] copy];
-    if (fixtureQuery.length) {
-        _searchController.searchBar.text = fixtureQuery;
-        _query = fixtureQuery;
-    }
-#endif
     [self reloadBackups];
 }
 
@@ -657,16 +650,6 @@ static NSString *WQMBackupsItemKey(WQMBackupsItem *item)
             if (self->_entrancePending && self.view.window) [self playEntrance];
             // From here on the usage counts to a new value.
             self->_overview.animatesChanges = YES;
-#if DEBUG
-            // UI tests start some flows from a list that is already scrolled.
-            NSString *fixtureOffset = NSProcessInfo.processInfo.environment[@"WQM_UI_BACKUPS_SCROLL_OFFSET"];
-            if (fixtureOffset.length) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    CGFloat topInset = self.tableView.adjustedContentInset.top;
-                    [self.tableView setContentOffset:CGPointMake(0, -topInset + fixtureOffset.doubleValue) animated:YES];
-                });
-            }
-#endif
         });
     });
 }

@@ -16,12 +16,10 @@
 #import <sys/stat.h>
 #import <unistd.h>
 
-static NSString *gWQMRecoveryRoot;
 static NSString *const kWQMRestoreFormat = @"WQMRestoreJournal";
 
 static NSString *WQMRestoreDirectory(void)
 {
-    if (gWQMRecoveryRoot) return gWQMRecoveryRoot;
     return WQMBackupStorage.recoveryPath;
 }
 
@@ -449,28 +447,6 @@ static BOOL WQMRestoreSafetyTrusted(WQMBackupRecord *safety, NSString *restoreID
     return why == nil;
 }
 
-/// A journal from before RestoreIDs (0.7.0) names its safety backup in the
-/// library: it must say it is one, come from this container, and be
-/// registered as made here.
-static BOOL WQMRestoreLegacySafetyTrusted(WQMBackupRecord *safety, struct stat container, NSString **reason)
-{
-    NSString *why = nil;
-    if (!WQMStorageReasonIsSafetyBackup(safety.reason)) {
-        why = WQML(@"RECOVERY_UNTRUSTED_NOT_SAFETY", @"它不是自动安全备份");
-    } else if ((dev_t)safety.sourceDevice != container.st_dev || safety.sourceInode != container.st_ino) {
-        why = WQML(@"RECOVERY_UNTRUSTED_SOURCE", @"它不是从这个 App 容器备份的");
-    } else if (!WQMBackupRegistry.incomplete) {
-        WQMBackupOrigin origin = [WQMBackupRegistry originForPath:safety.path
-            fingerprint:[WQMBackupRegistry contentDigestOfFingerprint:safety.manifestFingerprint]];
-        if (origin != WQMBackupOriginSafety && origin != WQMBackupOriginLegacy) {
-            why = WQML(@"RECOVERY_UNTRUSTED_REGISTRY", @"登记表里没有这份安全备份，或它已被改动");
-        }
-    }
-    if (why && reason) *reason = [NSString stringWithFormat:
-        WQML(@"RECOVERY_ERROR_SAFETY_UNTRUSTED", @"找到的安全备份不能用来回滚：%@。"), why];
-    return why == nil;
-}
-
 /// Once a restore (or its rollback) is over, the staged safety backup goes into the
 /// library next to the app's other backups. Returns the kept backup; nil when it
 /// could not be moved (it then stays in staging and the journal stays with it).
@@ -622,11 +598,7 @@ static void WQMRestoreFinishCommittedJournals(void (^report)(NSString *))
         NSDictionary<NSString *, NSString *> *hashes = backup.partHashes;
         NSArray<NSString *> *excluded = backup.excludedPaths;
         BOOL verified = NO;
-        if (backup.unsupportedFormat) {
-            reason = WQML(@"BACKUP_UNSUPPORTED_DETAIL", @"旧格式备份已不支持，无法恢复，只能删除。");
-        } else {
-            verified = WQMRestoreVerifyBackup(backup, inspection, &reason);
-        }
+        verified = WQMRestoreVerifyBackup(backup, inspection, &reason);
         if (inspection.cancelled) return;
         NSMutableDictionary<NSString *, NSNumber *> *impacts = [NSMutableDictionary new];
         if (verified && app && ![app.bundleIdentifier isEqualToString:backup.bundleIdentifier]) {
@@ -677,12 +649,7 @@ static void WQMRestoreFinishCommittedJournals(void (^report)(NSString *))
     return inspection;
 }
 
-+ (void)setRecoveryRootForTesting:(NSString *)root { gWQMRecoveryRoot = [root copy]; }
 
-+ (void)finishCompletedRestoresAtLaunch
-{
-    [self finishCompletedRestoresAtLaunchWithCompletion:nil];
-}
 
 + (BOOL)hasCompletedRestoresToFinishAtLaunch
 {
@@ -739,9 +706,6 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
             if (operation.status == WQMOperationStatusRunning) {
                 operation.status = success ? WQMOperationStatusSuccess : WQMOperationStatusFailure;
             }
-            operation.finishedAt = NSDate.date;
-            operation.message = message ?: @"";
-            operation.errorMessage = error.localizedDescription ?: @"";
             [WQMOperationStore updateRecord:operation];
         }
         dispatch_async(dispatch_get_main_queue(), ^{ completion(success, message, error); });
@@ -765,10 +729,6 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
             }
         }
         NSString *reason = nil;
-        if (backup.unsupportedFormat) {
-            finish(NO, WQML(@"BACKUP_UNSUPPORTED_DETAIL", @"旧格式备份已不支持，无法恢复，只能删除。"), nil);
-            return;
-        }
         if (![backup.bundleIdentifier isEqualToString:app.bundleIdentifier]) {
             finish(NO, WQML(@"RESTORE_ERROR_BUNDLE_ID_MISMATCH",
                             @"备份与目标 App 的 Bundle ID 不一致。"), nil);
@@ -796,10 +756,7 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
         NSString *sourceRoot = [WQMBackupStore backupRoot];
         NSArray<NSString *> *requestedParts = source.requestedParts;
         operation = [WQMOperationStore beginOperation:WQMOperationKindRestore
-                                              appName:app.displayName
                                      bundleIdentifier:app.bundleIdentifier];
-        operation.scope = backup.scopeName;
-        operation.backupPath = backup.path;
         [WQMOperationStore updateRecord:operation];
 
         WQMBackupScopeDescriptor *safetySelection = source.formatVersion == 3
@@ -840,7 +797,6 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
                 finish(NO, WQML(@"RESTORE_ERROR_SAFETY_UNREGISTERED", @"没能记下恢复前保存的数据，未修改目标 App。再试一次。"), nil);
                 return;
             }
-            operation.safetyBackupPath = safety.path;
             [WQMOperationStore updateRecord:operation];
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                 NSString *validation = nil;
@@ -900,7 +856,6 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
                 }
                 NSString *journalPath = [WQMRestoreDirectory()
                     stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".plist"]];
-                operation.journalPath = journalPath;
                 [WQMOperationStore updateRecord:operation];
                 NSDictionary *journal = @{
                     @"Format": kWQMRestoreFormat,
@@ -941,7 +896,6 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
                     self.keptSafety = kept;
                     self.safetyNote = note;
                     wq_log(@"restore %@: OK from %@; safety %@", app.bundleIdentifier, backup.path, kept.path);
-                    operation.safetyBackupPath = kept.path;
                     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                         NSSet<NSString *> *protectedPaths = [NSSet setWithArray:
                             [WQMRestoreService pendingRecoveryBackupPaths]];
@@ -969,7 +923,6 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
                     self.keptSafety = kept;
                     self.safetyNote = note;
                     operation.status = WQMOperationStatusRolledBack;
-                    operation.safetyBackupPath = kept.path;
                     wq_log(@"restore %@: FAILED (%@), rolled back from %@", app.bundleIdentifier,
                            applyError ?: @"unknown", safety.path);
                     NSString *message = [NSString stringWithFormat:
@@ -1076,9 +1029,6 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
     void (^finish)(BOOL, NSString *, NSError *) = ^(BOOL success, NSString *message, NSError *error) {
         if (operation) {
             operation.status = success ? WQMOperationStatusSuccess : WQMOperationStatusFailure;
-            operation.finishedAt = NSDate.date;
-            operation.message = message ?: @"";
-            operation.errorMessage = error.localizedDescription ?: @"";
             [WQMOperationStore updateRecord:operation];
         }
         dispatch_async(dispatch_get_main_queue(), ^{ completion(success, message, error); });
@@ -1108,16 +1058,10 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
         NSString *container = active[@"Container"];
         NSArray *parts = active[@"RequestedParts"];
         id restoreID = active[@"RestoreID"];
-        // The safety backup's place comes from the RestoreID alone;
-        // an older journal names a backup in the library.
-        BOOL staged = restoreID != nil;
-        NSString *safetyPath = staged ? (WQMRestoreIDValid(restoreID) ? WQMRestoreSafetyPath(restoreID) : nil)
-                                      : active[@"SafetyBackup"];
+        // The safety backup's place comes from the RestoreID alone.
+        NSString *safetyPath = WQMRestoreIDValid(restoreID) ? WQMRestoreSafetyPath(restoreID) : nil;
         operation = [WQMOperationStore beginOperation:WQMOperationKindRecovery
-                                              appName:active[@"DisplayName"] ?: bundleID
                                      bundleIdentifier:bundleID ?: @""];
-        operation.safetyBackupPath = [safetyPath isKindOfClass:NSString.class] ? safetyPath : @"";
-        operation.journalPath = active[@"JournalPath"] ?: @"";
         [WQMOperationStore updateRecord:operation];
         BOOL partsValid = [parts isKindOfClass:NSArray.class] &&
                           [[WQMBackupSelection canonicalPaths:parts] isEqualToArray:parts];
@@ -1136,7 +1080,7 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
         }
         WQMBackupRecord *safety = [WQMBackupRecord recordAtPath:safetyPath error:nil];
         NSString *reason = nil;
-        NSString *safetyRoot = staged ? WQMBackupStorage.stagingPath : [WQMBackupStore backupRoot];
+        NSString *safetyRoot = WQMBackupStorage.stagingPath;
         if (!safety || ![safety.requestedParts isEqualToArray:parts] || ![safety.bundleIdentifier isEqualToString:bundleID] ||
             !WQMRestoreVerifyBackupIn(safety, safetyRoot, nil, &reason)) {
             finish(NO, reason ?: WQML(@"RECOVERY_ERROR_SAFETY_UNAVAILABLE",
@@ -1151,8 +1095,7 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
                             @"目标 App 容器身份已变化，不能自动回滚。"), nil);
             return;
         }
-        BOOL trusted = staged ? WQMRestoreSafetyTrusted(safety, restoreID, current, &reason)
-                              : WQMRestoreLegacySafetyTrusted(safety, current, &reason);
+        BOOL trusted = WQMRestoreSafetyTrusted(safety, restoreID, current, &reason);
         if (!trusted) {
             wq_log(@"recovery %@: refused %@ (%@)", bundleID, safetyPath, reason ?: @"untrusted");
             finish(NO, reason, nil);
@@ -1194,7 +1137,6 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
                 [kWQMRestoreStagingPrefix stringByAppendingString:restoreID]] error:nil];
             NSString *note = nil;
             WQMBackupRecord *kept = WQMRestoreCloseJournal(active, journalPath, safety, restoreID, report, &note);
-            operation.safetyBackupPath = kept.path;
             if (note) message = [message stringByAppendingFormat:@"\n\n%@", note];
         } else {
             (void)WQMRestoreRemoveJournal(journalPath);

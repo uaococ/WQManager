@@ -2,11 +2,10 @@
 #import "WQMFileCatalog.h"
 #import "WQAppsSupport.h"
 
-static NSUInteger gWQMFileEntryLimit = 8000;
-static NSUInteger gWQMDirectoryEntryLimit = 3000;
-static NSUInteger gWQMSnapshotsPerApp = 6;
-static NSUInteger gWQMStoredApps = 10;
-static NSString *gWQMStoreDirectoryOverride = nil;
+static const NSUInteger gWQMFileEntryLimit = 8000;
+static const NSUInteger gWQMDirectoryEntryLimit = 3000;
+static const NSUInteger gWQMSnapshotsPerApp = 6;
+static const NSUInteger gWQMStoredApps = 10;
 
 static NSString * const WQMSnapshotVersion = @"Version";
 static const NSInteger WQMSnapshotVersionValue = 1;
@@ -88,17 +87,7 @@ static const NSInteger WQMSnapshotVersionValue = 1;
     return snapshot;
 }
 
-+ (void)setEntryLimitsForTesting:(NSUInteger)files directories:(NSUInteger)directories
-{
-    gWQMFileEntryLimit = MAX((NSUInteger)1, files);
-    gWQMDirectoryEntryLimit = MAX((NSUInteger)1, directories);
-}
 
-+ (void)resetEntryLimits
-{
-    gWQMFileEntryLimit = 8000;
-    gWQMDirectoryEntryLimit = 3000;
-}
 
 + (NSDictionary<NSString *, NSArray *> *)mapForDirectories:(NSArray<NSArray *> *)rows
 {
@@ -258,19 +247,6 @@ static const NSInteger WQMSnapshotVersionValue = 1;
 
 + (NSString *)storeDirectory
 {
-    if (gWQMStoreDirectoryOverride.length > 0) {
-        return gWQMStoreDirectoryOverride;
-    }
-#if DEBUG
-    NSDictionary<NSString *, NSString *> *environment = NSProcessInfo.processInfo.environment;
-    if ([environment[@"WQM_UI_FIXTURES"] boolValue]) {
-        NSUUID *runID = [[NSUUID alloc] initWithUUIDString:environment[@"WQM_UI_DIRECTORY_RUN"] ?: @""];
-        if (runID) {
-            return [NSTemporaryDirectory() stringByAppendingPathComponent:
-                    [@"WQMDirectorySnapshotUITests" stringByAppendingPathComponent:runID.UUIDString]];
-        }
-    }
-#endif
     NSArray<NSString *> *paths = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,
                                                                     NSUserDomainMask, YES);
     NSString *base = paths.firstObject ?: NSTemporaryDirectory();
@@ -487,22 +463,7 @@ static const NSInteger WQMSnapshotVersionValue = 1;
     }
 }
 
-+ (void)setStorageDirectoryForTesting:(NSString *)directory
-{
-    gWQMStoreDirectoryOverride = [directory copy];
-}
 
-+ (void)setLimitsForTesting:(NSUInteger)snapshotsPerApp maxApps:(NSUInteger)maxApps
-{
-    gWQMSnapshotsPerApp = MAX((NSUInteger)1, snapshotsPerApp);
-    gWQMStoredApps = MAX((NSUInteger)1, maxApps);
-}
 
-+ (void)resetLimits
-{
-    gWQMSnapshotsPerApp = 6;
-    gWQMStoredApps = 10;
-    gWQMStoreDirectoryOverride = nil;
-}
 
 @end

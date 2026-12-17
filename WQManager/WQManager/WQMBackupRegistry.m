@@ -3,7 +3,6 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-static NSString *gWQMRegistryPathForTesting;
 static NSMutableDictionary<NSString *, WQMBackupRegistryEntry *> *gWQMRegistry;
 static BOOL gWQMRegistryDamaged;
 static BOOL gWQMRegistryFromPrevious;
@@ -27,9 +26,8 @@ static BOOL gWQMRegistryUnsaved;
 
 - (NSDictionary *)dictionary
 {
-    // @"Encrypted" is the legacy on-disk key for an old-format backup.
     NSMutableDictionary *row = [@{@"Origin": @(self.origin), @"Fingerprint": self.fingerprint ?: @"",
-                                  @"Encrypted": @(self.unsupportedFormat), @"BundleID": self.bundleIdentifier ?: @"",
+                                  @"BundleID": self.bundleIdentifier ?: @"",
                                   @"DisplayName": self.displayName ?: @"", @"ScopeCode": self.scopeCode ?: @"",
                                   @"ScopeName": self.scopeName ?: @"", @"RequestedParts": self.requestedParts ?: @[],
                                   @"Created": self.createdAt ?: NSDate.distantPast,
@@ -45,13 +43,12 @@ static BOOL gWQMRegistryUnsaved;
     WQMBackupRegistryEntry *entry = [WQMBackupRegistryEntry new];
     entry.relativePath = key;
     entry.origin = [row[@"Origin"] integerValue];
-    if (entry.origin < WQMBackupOriginUnverified || entry.origin > WQMBackupOriginLegacy) return nil;
+    if (entry.origin < WQMBackupOriginUnverified || entry.origin > WQMBackupOriginImported) return nil;
     NSString *(^string)(NSString *) = ^NSString *(NSString *name) {
         return [row[name] isKindOfClass:NSString.class] ? row[name] : @"";
     };
     entry.safetyFor = [row[@"SafetyFor"] isKindOfClass:NSString.class] ? row[@"SafetyFor"] : nil;
     entry.fingerprint = string(@"Fingerprint");
-    entry.unsupportedFormat = [row[@"Encrypted"] boolValue];  // legacy key
     entry.bundleIdentifier = string(@"BundleID");
     entry.displayName = string(@"DisplayName");
     entry.scopeCode = string(@"ScopeCode");
@@ -74,20 +71,10 @@ static BOOL gWQMRegistryUnsaved;
 
 @implementation WQMBackupRegistry
 
-+ (void)setPathForTesting:(NSString *)path
-{
-    @synchronized (self) {
-        gWQMRegistryPathForTesting = [path copy];
-        gWQMRegistry = nil;
-        gWQMRegistryDamaged = NO;
-        gWQMRegistryFromPrevious = NO;
-        gWQMRegistryUnsaved = NO;
-    }
-}
 
 + (NSString *)path
 {
-    return gWQMRegistryPathForTesting.length ? gWQMRegistryPathForTesting : WQMBackupStorage.registryPath;
+    return WQMBackupStorage.registryPath;
 }
 
 + (NSString *)previousPath

@@ -4,9 +4,6 @@
 #import "WQMSharedInbox.h"
 #import "WQMBackupStorage.h"
 
-static NSString *gWQMStorageBackupRoot;
-static NSString *gWQMStorageTemporaryRoot;
-
 BOOL WQMStorageReasonIsSafetyBackup(NSString *reason)
 {
     return [reason isEqualToString:@"恢复前自动安全备份"] ||
@@ -18,15 +15,10 @@ BOOL WQMStorageReasonIsSafetyBackup(NSString *reason)
 
 @implementation WQMStorageService
 
-+ (void)setRootsForTesting:(NSString *)backupRoot temporaryRoot:(NSString *)temporaryRoot
-{
-    gWQMStorageBackupRoot = [backupRoot copy];
-    gWQMStorageTemporaryRoot = [temporaryRoot copy];
-}
 
 + (NSString *)backupRoot
 {
-    return gWQMStorageBackupRoot.length ? gWQMStorageBackupRoot : WQMBackupStore.backupRoot;
+    return WQMBackupStore.backupRoot;
 }
 
 /// Copies of interrupted backups. Since 0.7.1 they are made here rather than
@@ -47,7 +39,7 @@ BOOL WQMStorageReasonIsSafetyBackup(NSString *reason)
 
 + (NSString *)temporaryRoot
 {
-    return gWQMStorageTemporaryRoot.length ? gWQMStorageTemporaryRoot : NSTemporaryDirectory();
+    return NSTemporaryDirectory();
 }
 
 + (NSString *)cacheRoot
@@ -105,21 +97,6 @@ BOOL WQMStorageReasonIsSafetyBackup(NSString *reason)
         breakdown.incompleteBytes += WQMAppsSupportTreeSize(path);
         breakdown.incompleteCount += 1;
     }
-    // Old-format backups still take space in the library: counted, so the
-    // storage page agrees with the backup list.
-    NSString *legacy = [root stringByAppendingPathComponent:@"_encrypted"];
-    for (NSString *name in [fm contentsOfDirectoryAtPath:legacy error:nil] ?: @[]) {
-        NSString *path = [legacy stringByAppendingPathComponent:name];
-        if ([name hasPrefix:@"."] || ![WQMBackupStore isUnsupportedBackupAtPath:path]) continue;
-        unsigned long long bytes = WQMAppsSupportTreeSize(path);
-        breakdown.backupBytes += bytes;
-        breakdown.backupCount += 1;
-        if ([WQMBackupRecord unsupportedRecordAtPath:path].origin == WQMBackupOriginSafety) {
-            breakdown.safetyBytes += bytes;
-            breakdown.safetyCount += 1;
-        }
-    }
-
     NSString *temporaryRoot = [self temporaryRoot];
     NSArray<NSString *> *temporaryNames = [fm contentsOfDirectoryAtPath:temporaryRoot error:nil] ?: @[];
     for (NSString *name in temporaryNames) {

@@ -14,10 +14,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithNibName:(nullable NSString *)nibName bundle:(nullable NSBundle *)bundle NS_UNAVAILABLE;
 - (instancetype)initWithCoder:(NSCoder *)coder NS_UNAVAILABLE;
 
-#if DEBUG
-/// UI checks: "running", for a made-up backup.
-- (instancetype)initForDebugPage:(NSString *)page;
-#endif
 
 @end
 

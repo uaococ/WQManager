@@ -8,9 +8,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (void)runAtLaunch;
 
-/// Diagnostics 0.7.0 wrote to Documents, where the Files app shows them. They
-/// are written to Library/Caches since 0.7.1.
-+ (void)removeLegacyDiagnosticsIn:(nullable NSString *)documents;
 /// Items in `directory` named `prefix`… last changed before `cutoff` (launch): left by a run
 /// that ended.
 + (void)removeIn:(nullable NSString *)directory prefix:(NSString *)prefix changedBefore:(nullable NSDate *)cutoff;

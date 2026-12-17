@@ -84,9 +84,6 @@
 - (void)captureChanged
 {
     BOOL captured = _migrationDigest && self.traitCollection.sceneCaptureState == UISceneCaptureStateActive;
-#if DEBUG
-    if (_migrationDigest && getenv("WQM_UI_FORCE_CAPTURED")) captured = YES;
-#endif
     if (captured == _captured) return;
     _captured = captured;
     [self.tableView reloadData];

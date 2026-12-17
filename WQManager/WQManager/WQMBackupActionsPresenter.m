@@ -364,7 +364,7 @@ NSDictionary<NSString *, NSArray *> *WQMBackupVerificationStates(NSArray<WQMBack
 {
     NSMutableArray<WQMBackupRecord *> *candidates = [NSMutableArray new];
     for (WQMBackupRecord *other in versions) {
-        if (other.unsupportedFormat || [other.path isEqual:backup.path] ||
+        if ([other.path isEqual:backup.path] ||
             ![other.bundleIdentifier isEqual:backup.bundleIdentifier] ||
             ![other.requestedParts isEqualToArray:backup.requestedParts]) continue;
         [candidates addObject:other];

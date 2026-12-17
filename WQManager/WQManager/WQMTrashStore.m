@@ -29,8 +29,6 @@ static NSString *const kWQMTrashItemOwners = @"Owners";
 NSString *const WQMTrashItemKindKey = @"Kind";
 NSString *const WQMTrashItemKindBackup = @"backup";
 NSString *const WQMTrashItemBackupRelativePathKey = @"BackupRelativePath";
-// Legacy manifest key value, kept so old recycle-bin records still read.
-NSString *const WQMTrashItemBackupUnsupportedFormatKey = @"BackupEncrypted";
 NSString *const WQMTrashItemBackupRegistryEntryKey = @"BackupRegistryEntry";
 
 /// One name inside a folder: never a path, so it cannot lead out of the folder.
@@ -56,12 +54,8 @@ static BOOL WQMTrashLeafValid(NSString *leaf)
 
 + (NSString *)rootPath
 {
-    // Tests point the bin at a scratch directory so they never touch the real
-    // library.
-    NSString *override = NSProcessInfo.processInfo.environment[@"WQM_TRASH_ROOT"];
-    if (override.length) return override;
     // In the app's own sandbox since 0.7.1: other apps signed with the same
-    // certificate can open the App Group. WQMStorageMigration moves the old bin.
+    // certificate can open the App Group.
     return WQMBackupStorage.trashPath;
 }
 
@@ -187,7 +181,6 @@ static BOOL WQMTrashLeafValid(NSString *leaf)
                         ? relative.pathComponents : @[];
                     if (parts.count == 2 && WQMTrashLeafValid(parts[0]) && WQMTrashLeafValid(parts[1])) {
                         item.backupRelativePath = relative;
-                        item.backupUnsupportedFormat = [entry[WQMTrashItemBackupUnsupportedFormatKey] boolValue];
                         NSDictionary *row = entry[WQMTrashItemBackupRegistryEntryKey];
                         item.backupRegistryEntry = [row isKindOfClass:NSDictionary.class] ? row : nil;
                     }

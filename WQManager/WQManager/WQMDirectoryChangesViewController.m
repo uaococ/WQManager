@@ -488,36 +488,8 @@ static NSString *const kWQMLibraryFolderName = @"Library";
     }
     [self showSnapshots:snapshots];
     [self measureUsage];
-#if DEBUG
-    [self mutateFixtureForUITestingIfRequested];
-#endif
 }
 
-#if DEBUG
-/// UI-test only: grow one fixture cache file after each record so a later
-/// capture has a real folder delta to open in the file browser.
-- (void)mutateFixtureForUITestingIfRequested
-{
-    NSDictionary<NSString *, NSString *> *environment = NSProcessInfo.processInfo.environment;
-    NSString *fixtureRoot = [NSTemporaryDirectory() stringByAppendingPathComponent:@"WQMContainerFixture"];
-    if (![environment[@"WQM_UI_FIXTURES"] boolValue] || ![environment[@"WQM_UI_DIRECTORY_MUTATE"] boolValue] ||
-        ![self.app.containerPath isEqualToString:fixtureRoot]) {
-        return;
-    }
-    NSString *path = [self.app.containerPath stringByAppendingPathComponent:@"Library/Caches/fixture-cache.bin"];
-    NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
-    if (handle == nil) {
-        return;
-    }
-    @try {
-        [handle seekToEndOfFile];
-        [handle writeData:[NSMutableData dataWithLength:4096]];
-    } @catch (__unused NSException *exception) {
-    } @finally {
-        [handle closeFile];
-    }
-}
-#endif
 
 - (void)showMessage:(NSString *)message title:(NSString *)title
 {

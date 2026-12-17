@@ -294,14 +294,6 @@ static NSAttributedString *WQMTimelineSymbol(NSString *name, UIColor *color)
         [detail appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:plain]];
         [spoken addObject:WQML(@"BACKUP_DETAIL_PROTECT", @"重要备份")];
     }
-    if (backup.unsupportedFormat) {
-        // Old format: shown so it can be deleted, red because it cannot be restored.
-        NSString *unsupported = WQML(@"BACKUP_UNSUPPORTED_FORMAT", @"不支持的旧格式");
-        [detail appendAttributedString:WQMTimelineSymbol(@"exclamationmark.triangle.fill", UIColor.systemRedColor)];
-        [detail appendAttributedString:[[NSAttributedString alloc] initWithString:[@" " stringByAppendingString:unsupported]
-            attributes:@{NSFontAttributeName: small, NSForegroundColorAttributeName: UIColor.systemRedColor}]];
-        [spoken addObject:unsupported];
-    }
     NSMutableArray<NSArray *> *parts = [NSMutableArray new];   // @[text, attributes]
     if (kind == WQMBackupTimelineKindSafety) [parts addObject:@[WQML(@"WORKBENCH_TAG_SAFETY", @"恢复前自动保存"), plain]];
     if (kind == WQMBackupTimelineKindDoubtful) {

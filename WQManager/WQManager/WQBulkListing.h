@@ -41,7 +41,6 @@ typedef struct { unsigned long used, succeeded; } WQBulkFallbackCounts;
 WQBulkFallbackCounts WQBulkListFallbackCounts(void);
 
 /// Tests only: list every directory the fallback way.
-extern BOOL WQBulkListForceFallbackForTesting;
 
 typedef NS_ENUM(NSInteger, WQBulkMeasureOutcome) {
     WQBulkMeasureComplete,     ///< every entry was read

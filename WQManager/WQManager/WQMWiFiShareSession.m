@@ -101,12 +101,6 @@ static NSString *WQMShareAddressForInterface(const char *name)
             return;
         }
         self->_size = st.st_size;
-#if DEBUG && (TARGET_OS_SIMULATOR || TARGET_OS_OSX)
-        if ([NSProcessInfo.processInfo.environment[@"WQM_UI_WIFI_LOOPBACK"] isEqualToString:@"1"]) {
-            [self listenOnAddress:@"127.0.0.1" interface:nil];
-            return;
-        }
-#endif
         [self monitorWiFi];
     });
 }

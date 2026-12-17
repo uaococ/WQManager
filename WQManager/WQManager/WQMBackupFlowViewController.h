@@ -23,11 +23,6 @@ NS_ASSUME_NONNULL_BEGIN
 /// "View backup" on the result page; called after the sheet is gone.
 @property (nonatomic, copy, nullable) void (^viewBackupHandler)(WQMBackupRecord *backup);
 
-#if DEBUG
-/// UI checks: start on one page ("first", "running", "choice", "progress", "done")
-/// without touching any app; progress and done are simulated.
-@property (nonatomic, copy, nullable) NSString *debugStartPage;
-#endif
 
 @end
 

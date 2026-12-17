@@ -223,7 +223,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     /// The folder this page was opened at (initWithPath): the trash
     /// container root. Deriving it from the breadcrumb hid the wrong
     /// level for paths outside the fixed container prefixes (the Debug
-    /// fixtures under tmp derived @"/", and nothing could leave).
+    /// folders under tmp derived @"/", and nothing could leave).
     NSString *_standaloneRootPath;
     UITableView *_tableView;
     WQMPathBarView *_pathBar;
@@ -1340,88 +1340,8 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     [_tableView reloadData];
     [self updateSummary];
 
-#if DEBUG
-    [self applyLensDebugHooksForChildren:children];
-#endif
 }
 
-#if DEBUG
-- (void)applyLensDebugHooksForChildren:(NSArray<NSDictionary<NSString *, id> *> *)children
-{
-    if (_lensDebugFinished) return;
-    NSString *drill = NSProcessInfo.processInfo.environment[@"WQM_UI_LENS_DRILL"];
-    NSArray<NSString *> *steps = drill.length ? [drill componentsSeparatedByString:@"/"] : @[];
-    NSUInteger depth = _paths.count - 1;
-    if (depth < steps.count) {
-        NSString *wanted = steps[depth];
-        for (NSDictionary<NSString *, id> *child in children) {
-            if (![child[WQChildIsDirectoryKey] boolValue]) continue;
-            if (![child[WQChildNameKey] isEqualToString:wanted]) continue;
-            [_titles addObject:wanted];
-            [_paths addObject:[[self currentPath] stringByAppendingPathComponent:wanted]];
-            BOOL done = depth + 1 >= steps.count;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [self reloadCurrentLevel];
-                if (done) {
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
-                                   dispatch_get_main_queue(), ^{ [self applyLensInteractionDebugHooks]; });
-                }
-            });
-            _lensDebugFinished = done;
-            return;
-        }
-        _lensDebugFinished = YES;
-    }
-    [self applyLensInteractionDebugHooks];
-}
-
-- (void)applyLensInteractionDebugHooks
-{
-    if ([NSProcessInfo.processInfo.environment[@"WQM_UI_LENS_LIST"] boolValue]) {
-        NSInteger picks = [NSProcessInfo.processInfo.environment[@"WQM_UI_LENS_PICK"] integerValue];
-        if (picks > 0) {
-            [self setPicking:YES];
-            NSInteger count = MIN(picks, (NSInteger)[self rows].count);
-            for (NSInteger i = 0; i < count; i++) [_picked addIndex:(NSUInteger)i];
-            [_tableView reloadData];
-            [self updateActionBar];
-        }
-        if ([NSProcessInfo.processInfo.environment[@"WQM_UI_LENS_EXPORT"] boolValue]) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{ [self exportPicked]; });
-        }
-        if ([NSProcessInfo.processInfo.environment[@"WQM_UI_LENS_DELETE_PROMPT"] boolValue]) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{ [self deletePicked]; });
-        }
-        if ([NSProcessInfo.processInfo.environment[@"WQM_UI_LENS_DELETE_NOW"] boolValue]) {
-            NSArray *target = [[self pickedChildren] copy];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{
-                [self confirmDeletionOfChildren:target];
-            });
-        }
-    }
-    NSInteger backs = [NSProcessInfo.processInfo.environment[@"WQM_UI_LENS_BACK"] integerValue];
-    for (NSInteger i = 0; i < backs; i++) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((0.9 + 0.7 * i) * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ [self goUp:nil]; });
-    }
-    if ([NSProcessInfo.processInfo.environment[@"WQM_UI_LENS_MENU_LOG"] boolValue] && _children.count) {
-        NSDictionary *first = _children.firstObject;
-        UIMenu *menu = [self menuForChild:first];
-        NSMutableArray<NSString *> *titles = [NSMutableArray new];
-        for (UIMenuElement *element in menu.children) [titles addObject:element.title];
-        NSLog(@"[lens] menu: %@", [titles componentsJoinedByString:@", "]);
-    }
-    NSString *previewName = NSProcessInfo.processInfo.environment[@"WQM_UI_LENS_PREVIEW"];
-    if (previewName.length) {
-        NSString *path = [[self currentPath] stringByAppendingPathComponent:previewName];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ [self openPreviewForPath:path name:previewName]; });
-    }
-}
-#endif
 
 #pragma mark - Selection
 
@@ -1541,20 +1461,13 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     }
     if (!paths.count) return;
     WQMOperationRecord *record = [WQMOperationStore beginOperation:WQMOperationKindExport
-                                                          appName:_app.displayName ?: _standaloneTitle
                                                  bundleIdentifier:_app.bundleIdentifier ?: @""];
-    record.scope = [_titles componentsJoinedByString:@" / "];
     [WQMOperationStore updateRecord:record];
     // Export to the Files app, not the share sheet: the share sheet
     // cannot read another app's container and comes up blank.
     [WQMFileExport exportPaths:paths from:self completion:^(BOOL exported, NSUInteger count) {
-        record.bytes = exported ? bytes : 0;
-        record.finishedAt = NSDate.date;
         record.status = exported ? WQMOperationStatusSuccess
                         : count ? WQMOperationStatusCancelled : WQMOperationStatusFailure;
-        record.message = [NSString stringWithFormat:WQML(@"EXPORT_HISTORY_ITEMS", @"导出 %lu 项"),
-                          (unsigned long)(exported ? count : 0)];
-        if (!count) record.errorMessage = WQML(@"LENS_UNREADABLE", @"无法读取这个目录。");
         [WQMOperationStore updateRecord:record];
     }];
 }
@@ -1612,7 +1525,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     }
     if (!_app.accessAvailable || !_app.identityKnown || !_app.bundleIdentifier.length ||
         !_app.containerPath.length) return nil;
-    NSString *identifier = WQMAppContainerIsUIFixture(_app) ? nil : _app.bundleIdentifier;
+    NSString *identifier = _app.bundleIdentifier;
     return [[WQMSafeTrashContainer alloc] initWithPath:_app.containerPath
                                                 device:_app.containerDevice
                                                  inode:_app.containerInode
@@ -1712,10 +1625,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
         }
     }
     WQMOperationRecord *record = [WQMOperationStore beginOperation:WQMOperationKindDeleteFiles
-                                                          appName:_app.displayName ?: _standaloneTitle
                                                  bundleIdentifier:_app.bundleIdentifier ?: @""];
-    record.scope = [_titles componentsJoinedByString:@" / "];
-    record.safetyBackupPath = trash ?: @"";
     [WQMOperationStore updateRecord:record];
     [self setPicking:NO];
 
@@ -1741,15 +1651,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
         NSString *summary = [WQMSafeTrashMover failureSummaryForOutcomes:outcomes];
         dispatch_async(dispatch_get_main_queue(), ^{
             [WQMLongOperationBanner.shared hide];
-            if (!removed) record.safetyBackupPath = @"";
-            record.bytes = freed;
-            record.finishedAt = NSDate.date;
             record.status = removed == items.count ? WQMOperationStatusSuccess : WQMOperationStatusFailure;
-            record.message = [NSString stringWithFormat:WQML(@"LENS_DELETE_DONE", @"删除 %lu 项"), (unsigned long)removed];
-            if (record.status == WQMOperationStatusFailure) {
-                record.errorMessage = summary ?: [NSString stringWithFormat:WQML(@"LENS_DELETE_FAILED", @"%lu 项未能删除"),
-                                                  (unsigned long)(items.count - removed)];
-            }
             [WQMOperationStore updateRecord:record];
 
             __strong typeof(weakSelf) self = weakSelf;

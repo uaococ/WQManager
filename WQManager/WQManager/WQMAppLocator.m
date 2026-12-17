@@ -19,23 +19,14 @@ static BOOL WQMLocatorContainerStillMatches(WQMAppModel *app)
     if (!app.bundleIdentifier.length || !app.containerPath.length) return NO;
     if (!app.identityKnown || app.containerDevice == 0 || app.containerInode == 0) return NO;
 
-    BOOL fixture = NO;
-#if DEBUG
-    fixture = [NSProcessInfo.processInfo.environment[@"WQM_UI_FIXTURES"] boolValue] &&
-        [app.bundleIdentifier isEqual:@"com.example.social"] &&
-        [app.containerPath isEqual:[NSTemporaryDirectory() stringByAppendingPathComponent:@"WQMContainerFixture"]];
-#endif
-    BOOL granted = NO;
-    if (!fixture) {
-        granted = wq_grant(app.containerPath);
-        if (!granted) return NO;
-    }
+    BOOL granted = wq_grant(app.containerPath);
+    if (!granted) return NO;
 
     BOOL matches = NO;
     struct stat st;
     if (wq_stat(app.containerPath, &st) && S_ISDIR(st.st_mode) &&
         st.st_dev == app.containerDevice && st.st_ino == app.containerInode) {
-        matches = fixture || [wq_container_label(app.containerPath) isEqual:app.bundleIdentifier];
+        matches = [wq_container_label(app.containerPath) isEqual:app.bundleIdentifier];
     }
 
     if (granted) wq_drop_grant(app.containerPath);

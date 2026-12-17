@@ -28,13 +28,8 @@ typedef void (^WQMBackupQueueExecutor)(WQMAppModel *app, NSInteger scope, void (
 - (void)resolveApps:(NSArray<WQMAppModel *> *)apps;
 - (BOOL)resumeRemaining;
 - (BOOL)startApps:(NSArray<WQMAppModel *> *)apps scope:(NSInteger)scope;
-- (BOOL)retryFailures;
 /// Only these failed jobs again (by bundle identifier).
 - (BOOL)retryFailuresOf:(nullable NSSet<NSString *> *)bundleIdentifiers;
 - (void)stopRemaining;
-#if DEBUG
-/// UI checks: a made-up round, nothing runs.
-- (void)setJobsForUIChecks:(NSArray<WQMBackupJob *> *)jobs running:(BOOL)running suspended:(BOOL)suspended;
-#endif
 @end
 NS_ASSUME_NONNULL_END

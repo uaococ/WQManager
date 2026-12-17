@@ -11,7 +11,6 @@ static NSString *const kWQMBackupManifestName = @"manifest.plist";
 static NSString *const kWQMBackupVerificationDirectoryName = @".verification";
 static NSString *const kWQMBackupVerifiedAtKey = @"VerifiedAt";
 static NSString *const kWQMBackupVerificationFailedAtKey = @"FailedAt";
-static NSString *gWQMBackupRootForTesting;
 
 static NSArray<NSString *> *WQMCanonicalParts(NSArray<NSString *> *parts)
 {
@@ -139,8 +138,6 @@ static NSArray<NSString *> *WQMCanonicalParts(NSArray<NSString *> *parts)
     record.requestedParts = requested;
     record.note = [manifest[@"Note"] isKindOfClass:NSString.class] ? manifest[@"Note"] : @"";
     record.protectedBackup = WQAppsSupportIsBool(manifest[@"Protected"]) && [manifest[@"Protected"] boolValue];
-    record.reason = [manifest[@"Reason"] isKindOfClass:NSString.class]
-        ? manifest[@"Reason"] : @"";
     NSMutableArray<NSString *> *excluded = [NSMutableArray new];
     for (id item in [manifest[@"ExcludedPaths"] isKindOfClass:NSArray.class] ? manifest[@"ExcludedPaths"] : @[]) {
         if ([item isKindOfClass:NSString.class]) [excluded addObject:item];
@@ -161,46 +158,6 @@ static NSArray<NSString *> *WQMCanonicalParts(NSArray<NSString *> *parts)
     return record;
 }
 
-+ (instancetype)unsupportedRecordAtPath:(NSString *)path
-{
-    if (![WQMBackupStore isUnsupportedBackupAtPath:path]) return nil;
-    NSString *fingerprint = [WQMBackupStore unsupportedFingerprintAtPath:path];
-    WQMBackupRecord *record = [WQMBackupRecord new];
-    record.path = path;
-    record.unsupportedFormat = YES;
-    record.manifestFingerprint = fingerprint;
-    record.reason = @"";
-    record.note = @"";
-    record.requestedParts = @[];
-    record.excludedPaths = @[];
-    record.parts = @[];
-    record.partHashes = @{};
-    record.systemVersion = @"";
-    record.formatVersion = 2;
-    WQMBackupRegistryEntry *entry = [WQMBackupRegistry entryForPath:path];
-    record.origin = [WQMBackupRegistry originForPath:path fingerprint:fingerprint];
-    if (entry && record.origin != WQMBackupOriginUnverified) {
-        record.bundleIdentifier = entry.bundleIdentifier;
-        record.displayName = entry.displayName.length ? entry.displayName : entry.bundleIdentifier;
-        record.scopeCode = entry.scopeCode;
-        record.scopeName = entry.scopeName;
-        record.requestedParts = entry.requestedParts;
-        record.createdAt = entry.createdAt;
-        record.totalBytes = entry.totalBytes;
-        record.note = entry.note;
-        record.protectedBackup = entry.protectedBackup;
-        return record;
-    }
-    // Not registered, or changed since: nothing more is known about it.
-    record.bundleIdentifier = @"";
-    record.displayName = WQML(@"BACKUP_UNSUPPORTED_PLACEHOLDER", @"不支持的旧备份");
-    record.scopeCode = @"";
-    record.scopeName = WQML(@"BACKUP_UNSUPPORTED_FORMAT", @"不支持的旧格式");
-    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:path error:NULL];
-    record.createdAt = attributes.fileModificationDate ?: NSDate.distantPast;
-    record.totalBytes = WQMAppsSupportTreeSize(path);
-    return record;
-}
 
 @end
 
@@ -224,33 +181,11 @@ static NSArray<NSString *> *WQMCanonicalParts(NSArray<NSString *> *parts)
 
 + (NSString *)backupRoot
 {
-    if (gWQMBackupRootForTesting.length) return gWQMBackupRootForTesting;
     return WQMBackupStorage.libraryPath;
 }
 
-+ (void)setBackupRootForTesting:(NSString *)root
-{
-    gWQMBackupRootForTesting = [root copy];
-}
 
-+ (BOOL)isUnsupportedBackupAtPath:(NSString *)path
-{
-    NSDictionary *header = [NSDictionary dictionaryWithContentsOfFile:[path stringByAppendingPathComponent:@"header.plist"]];
-    return [header isKindOfClass:NSDictionary.class] && [header[@"Container"] isEqual:@1];
-}
 
-+ (NSString *)unsupportedFingerprintAtPath:(NSString *)path
-{
-    NSMutableData *both = [[NSData dataWithContentsOfFile:[path stringByAppendingPathComponent:@"header.plist"]] mutableCopy];
-    NSData *summary = [NSData dataWithContentsOfFile:[path stringByAppendingPathComponent:@"summary.enc"]];
-    if (!both || !summary) return nil;
-    [both appendData:summary];
-    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256(both.bytes, (CC_LONG)both.length, digest);
-    NSMutableString *hex = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
-    for (NSUInteger i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [hex appendFormat:@"%02x", digest[i]];
-    return hex;
-}
 
 + (BOOL)removeBackupAtPath:(NSString *)path error:(NSError **)error
 {
@@ -270,15 +205,13 @@ static NSArray<NSString *> *WQMCanonicalParts(NSArray<NSString *> *parts)
 
 + (BOOL)registerBackup:(WQMBackupRecord *)record origin:(WQMBackupOrigin)origin safetyFor:(NSString *)safetyFor
 {
-    NSString *fingerprint = record.unsupportedFormat ? record.manifestFingerprint
-                                             : [WQMBackupRegistry contentDigestOfFingerprint:record.manifestFingerprint];
+    NSString *fingerprint = [WQMBackupRegistry contentDigestOfFingerprint:record.manifestFingerprint];
     if (!fingerprint.length) return NO;
     WQMBackupRegistryEntry *entry = [WQMBackupRegistryEntry new];
     entry.relativePath = record.path;
     entry.origin = origin;
     entry.safetyFor = safetyFor;
     entry.fingerprint = fingerprint;
-    entry.unsupportedFormat = record.unsupportedFormat;
     entry.bundleIdentifier = record.bundleIdentifier ?: @"";
     entry.displayName = record.displayName ?: @"";
     entry.scopeCode = record.scopeCode ?: @"";
@@ -292,26 +225,11 @@ static NSArray<NSString *> *WQMCanonicalParts(NSArray<NSString *> *parts)
     return [WQMBackupRegistry registerEntry:entry];
 }
 
-+ (void)adoptLegacyBackups:(NSArray<NSString *> *)relativePaths
-{
-    NSString *root = self.backupRoot;
-    for (NSString *relative in relativePaths) {
-        NSString *path = [root stringByAppendingPathComponent:relative];
-        if ([WQMBackupRegistry entryForPath:path]) continue;
-        WQMBackupRecord *record = [WQMBackupRecord recordAtPath:path error:nil];
-        if (record) [self registerBackup:record origin:WQMBackupOriginLegacy safetyFor:nil];
-    }
-}
 
 + (BOOL)updateBackup:(WQMBackupRecord *)backup note:(NSString *)note
           protected:(BOOL)protectedBackup error:(NSError **)error
 {
     @synchronized(self) {
-        if (backup.unsupportedFormat) {
-            if (error) *error = [NSError errorWithDomain:@"WQMBackupStore" code:5 userInfo:@{
-                NSLocalizedDescriptionKey: WQML(@"BACKUP_UNSUPPORTED_DETAIL", @"旧格式备份已不支持，无法恢复，只能删除。") }];
-            return NO;
-        }
         NSString *root = self.backupRoot.stringByStandardizingPath;
         NSString *path = backup.path.stringByStandardizingPath;
         NSString *relative = [path hasPrefix:[root stringByAppendingString:@"/"]]
@@ -380,13 +298,6 @@ static NSArray<NSString *> *WQMCanonicalParts(NSArray<NSString *> *parts)
             WQMBackupRecord *record = [WQMBackupRecord recordAtPath:path error:nil];
             if (record) [records addObject:record];
         }
-    }
-    // Old-format backups, listed only so they can be deleted.
-    NSString *legacy = [root stringByAppendingPathComponent:@"_encrypted"];
-    for (NSString *name in [fm contentsOfDirectoryAtPath:legacy error:nil] ?: @[]) {
-        if ([name hasPrefix:@"."]) continue;
-        WQMBackupRecord *record = [WQMBackupRecord unsupportedRecordAtPath:[legacy stringByAppendingPathComponent:name]];
-        if (record) [records addObject:record];
     }
     [records sortUsingComparator:^NSComparisonResult(WQMBackupRecord *a, WQMBackupRecord *b) {
         return [b.createdAt compare:a.createdAt];

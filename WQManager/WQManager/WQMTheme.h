@@ -22,7 +22,6 @@ NS_ASSUME_NONNULL_BEGIN
 + (CGFloat)mediumRadius;
 + (CGFloat)largeRadius;
 
-+ (UIFont *)titleFont;
 
 + (BOOL)shouldReduceMotion;
 + (void)configureNavigationBar:(UINavigationBar *)navigationBar;

@@ -40,17 +40,6 @@
                                                         tag:0];
 
     WQMCleanerViewController *cleanerRoot = [WQMCleanerViewController new];
-#if DEBUG
-    // UI 冒烟用：直接落到某个 App 的清理页，验证「清理 · 社交」的聚焦形态。
-    NSString *fixtureCleanerApp = NSProcessInfo.processInfo.environment[@"WQM_UI_CLEANER_APP"];
-    if (fixtureCleanerApp.length) {
-        WQMAppModel *fixture = [[WQMAppModel alloc] initWithBundleIdentifier:fixtureCleanerApp
-                                                                displayName:fixtureCleanerApp
-                                                              containerPath:@""
-                                                                   dataSize:0];
-        cleanerRoot = [[WQMCleanerViewController alloc] initWithApp:fixture];
-    }
-#endif
     UINavigationController *cleaner = [[UINavigationController alloc] initWithRootViewController:cleanerRoot];
     cleaner.navigationBar.prefersLargeTitles = YES;
     cleaner.tabBarItem = [[UITabBarItem alloc] initWithTitle:WQML(@"TAB_CLEAN", @"清理")
@@ -126,14 +115,6 @@ shouldSelectViewController:(UIViewController *)viewController
     static BOOL checkedRecovery;
     if (checkedRecovery) return;
     checkedRecovery = YES;
-#if DEBUG
-    NSString *fixtureTab = NSProcessInfo.processInfo.environment[@"WQM_UI_FIXTURES_TAB"];
-    if (fixtureTab.length) {
-        NSInteger index = fixtureTab.integerValue;
-        if (index >= 0 && index < (NSInteger)self.viewControllers.count) self.selectedIndex = index;
-        return;
-    }
-#endif
     if ([WQMRestoreService activeRecoverySummary]) self.selectedIndex = 1;
 }
 

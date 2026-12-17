@@ -1,16 +1,13 @@
 #import "WQMScanHistory.h"
 #import "WQMAppModel.h"
 
-static NSString *gWQMHistoryPath;
 static NSArray<NSDictionary *> *gWQMSnapshots;
 @implementation WQMScanHistory
 + (NSString *)storagePath
 {
-    if (gWQMHistoryPath) return gWQMHistoryPath;
     return [[NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject
              stringByAppendingPathComponent:@"WQManager"] stringByAppendingPathComponent:@"ScanHistory.plist"];
 }
-+ (void)setStoragePathForTesting:(NSString *)path { @synchronized(self) { gWQMHistoryPath = [path copy]; gWQMSnapshots = nil; } }
 + (NSArray<NSDictionary *> *)snapshots
 {
     if (gWQMSnapshots) return gWQMSnapshots;

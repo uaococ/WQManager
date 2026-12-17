@@ -55,7 +55,6 @@ static BOOL WQBulkReadRecord(const char *record, WQBulkEntry *entry)
     return YES;
 }
 
-BOOL WQBulkListForceFallbackForTesting = NO;
 static _Atomic unsigned long gFallbackUsed, gFallbackSucceeded;
 
 WQBulkFallbackCounts WQBulkListFallbackCounts(void)
@@ -103,7 +102,6 @@ static int WQBulkListOneByOne(int fd, BOOL (^visit)(const WQBulkEntry *entry))
 
 int WQBulkList(int fd, BOOL (^visit)(const WQBulkEntry *entry))
 {
-    if (WQBulkListForceFallbackForTesting) return WQBulkListOneByOne(fd, visit);
     struct attrlist request = {
         .bitmapcount = ATTR_BIT_MAP_COUNT,
         .commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_ERROR | ATTR_CMN_DEVID |

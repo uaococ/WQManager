@@ -34,7 +34,6 @@ typedef NS_OPTIONS(NSUInteger, WQMDataRefreshScope) {
 @property (nonatomic, readonly) BOOL requiresFullReload;
 
 + (instancetype)planForRecord:(nullable WQMOperationRecord *)record;
-+ (instancetype)planForRecords:(NSArray<WQMOperationRecord *> *)records;
 
 /// 这次变化是否值得为这个 Bundle ID 重新量一次容器体积。
 - (BOOL)affectsAppWithBundleIdentifier:(NSString *)bundleIdentifier;

@@ -6,7 +6,6 @@
 /// Put in every library WQManager creates, so a folder of the same name made
 /// by the user in the Files app is never taken for one.
 static NSString *const kWQMLibraryMarker = @".wqmanager-library";
-static NSString *gWQMStorageHome;
 
 static BOOL WQMIsDirectory(NSString *path)
 {
@@ -34,20 +33,9 @@ static NSString *WQMStandardized(NSString *path)
 
 @implementation WQMBackupStorage
 
-+ (void)setHomeForTesting:(NSString *)home
-{
-    gWQMStorageHome = [home copy];
-}
 
 + (NSString *)home
 {
-    if (gWQMStorageHome.length) return gWQMStorageHome;
-#if !TARGET_OS_IPHONE || TARGET_OS_SIMULATOR
-    // For tests run on a Mac or in the simulator; an app on a device keeps to its own home
-    // whatever environment it is launched with.
-    NSString *environment = NSProcessInfo.processInfo.environment[@"WQM_STORAGE_HOME"];
-    if (environment.length) return environment;
-#endif
     return NSHomeDirectory();
 }
 
@@ -66,8 +54,6 @@ static NSString *WQMStandardized(NSString *path)
 + (NSString *)stagingPath { return [self.supportRoot stringByAppendingPathComponent:@"Staging"]; }
 + (NSString *)registryPath { return [self.supportRoot stringByAppendingPathComponent:@"BackupRegistry.plist"]; }
 + (NSString *)trashPath { return [self.supportRoot stringByAppendingPathComponent:@"Trash"]; }
-+ (NSString *)legacyLibraryPath { return [self.documentsPath stringByAppendingPathComponent:@"AppBackups"]; }
-+ (NSString *)legacyRecoveryPath { return [self.documentsPath stringByAppendingPathComponent:@"RestoreRecovery"]; }
 
 + (NSString *)libraryPath
 {
@@ -76,7 +62,7 @@ static NSString *WQMStandardized(NSString *path)
 
 + (NSArray<NSString *> *)protectedRoots
 {
-    return @[self.supportRoot, [self.documentsPath stringByAppendingPathComponent:@"WQManager Backups"], self.legacyLibraryPath, self.legacyRecoveryPath];
+    return @[self.supportRoot, [self.documentsPath stringByAppendingPathComponent:@"WQManager Backups"]];
 }
 
 /// Creates `path` if missing, in protection class C (until first unlock), which new
@@ -144,24 +130,6 @@ static NSString *WQMStandardized(NSString *path)
         if (![stored hasPrefix:prefix]) continue;
         NSString *relative = [stored substringFromIndex:prefix.length];
         return WQMRelativeValid(relative) ? [roots[prefix] stringByAppendingPathComponent:relative] : @"";
-    }
-    if (![stored hasPrefix:@"/"]) return stored;
-    // Absolute paths from 0.7.0, or from before the container moved.
-    NSArray<NSArray<NSString *> *> *legacy = @[
-        @[@"/Documents/AppBackups/", self.libraryPath],
-        @[@"/Documents/WQManager Backups/", self.libraryPath],
-        @[@"/Library/Application Support/WQManager/Backups/", self.libraryPath],
-        @[@"/Documents/RestoreRecovery/", self.recoveryPath],
-        @[@"/Library/Application Support/WQManager/RestoreRecovery/", self.recoveryPath],
-        @[@"/Library/Application Support/WQManager/Staging/", self.stagingPath],
-        @[@"/Library/Application Support/WQManager/Trash/", self.trashPath],
-        @[@"/SpaceLensTrash/", self.trashPath],
-    ];
-    for (NSArray<NSString *> *pair in legacy) {
-        NSRange range = [stored rangeOfString:pair[0] options:NSBackwardsSearch];
-        if (range.location == NSNotFound) continue;
-        NSString *relative = [stored substringFromIndex:NSMaxRange(range)];
-        if (WQMRelativeValid(relative)) return [pair[1] stringByAppendingPathComponent:relative];
     }
     return stored;
 }

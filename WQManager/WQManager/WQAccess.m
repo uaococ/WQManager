@@ -54,6 +54,7 @@
 
 // The access and scan log goes to stderr: a launch with an attached console
 // (devicectl --console, Xcode) shows it, and nothing is kept or persisted.
+#if WQM_PERF_ENABLED
 void wq_log(NSString *format, ...)
 {
     static NSLock *lock;
@@ -68,6 +69,7 @@ void wq_log(NSString *format, ...)
     fprintf(stderr, "[WQ] %s\n", line.UTF8String ?: "");
     [lock unlock];
 }
+#endif
 
 static NSString *wq_errno(int err) { return [NSString stringWithFormat:@"%s (errno %d)", strerror(err), err]; }
 

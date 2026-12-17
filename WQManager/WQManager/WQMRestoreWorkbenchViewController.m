@@ -220,7 +220,6 @@ static UILabel *WQMWorkbenchSection(NSString *text)
     [clock.widthAnchor constraintEqualToConstant:40].active = YES;
     [clock.heightAnchor constraintEqualToConstant:40].active = YES;
     NSString *detail = [NSString stringWithFormat:@"%@ · %@", _backup.scopeName ?: @"", WQMFormatBytes(_backup.totalBytes)];
-    if (_backup.unsupportedFormat) detail = [detail stringByAppendingFormat:@" · %@", WQML(@"BACKUP_UNSUPPORTED_FORMAT", @"不支持的旧格式")];
     UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[
         WQMWorkbenchLabel([self timeText:_backup.createdAt], 16, UIFontWeightSemibold, WQMTheme.textPrimaryColor),
         WQMWorkbenchLabel(detail, 13, UIFontWeightRegular, WQMTheme.textSecondaryColor)]];

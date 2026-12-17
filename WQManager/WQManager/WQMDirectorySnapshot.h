@@ -34,8 +34,6 @@ NS_ASSUME_NONNULL_BEGIN
                                                    newer:(WQMDirectorySnapshot *)newer;
 
 /// Test hooks: lower the entry caps so truncation paths can be exercised.
-+ (void)setEntryLimitsForTesting:(NSUInteger)files directories:(NSUInteger)directories;
-+ (void)resetEntryLimits;
 @end
 
 /// One plist per app under Application Support/WQManager/DirectorySnapshots.
@@ -45,8 +43,5 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSArray<WQMDirectorySnapshot *> *)snapshotsForBundleIdentifier:(NSString *)bundleIdentifier;
 + (nullable WQMDirectorySnapshot *)latestForBundleIdentifier:(NSString *)bundleIdentifier;
 + (void)removeSnapshotsForBundleIdentifier:(NSString *)bundleIdentifier;
-+ (void)setStorageDirectoryForTesting:(nullable NSString *)directory;
-+ (void)setLimitsForTesting:(NSUInteger)snapshotsPerApp maxApps:(NSUInteger)maxApps;
-+ (void)resetLimits;
 @end
 NS_ASSUME_NONNULL_END

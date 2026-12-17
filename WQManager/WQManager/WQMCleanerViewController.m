@@ -506,12 +506,6 @@ typedef NS_ENUM(NSInteger, WQMCleanStage) {
                 if (mine && item.bundleIdentifier.length) [self->_expandedKeys addObject:item.bundleIdentifier];
             }
         }
-#if DEBUG
-        // UI tests tell a finished rescan from the previous one by this counter.
-        if ([NSProcessInfo.processInfo.environment[@"WQM_UI_FIXTURES"] boolValue]) {
-            self.tableView.accessibilityValue = [NSString stringWithFormat:@"scan:%lu", (unsigned long)generation];
-        }
-#endif
         self->_status = status;
         [self.refreshControl endRefreshing];
         [self updateSummary];
@@ -521,15 +515,6 @@ typedef NS_ENUM(NSInteger, WQMCleanStage) {
         if (self->_entrancePending && self.view.window) [self playEntrance];
         // From here on a figure that changes counts to its new value.
         self->_overview.animatesChanges = YES;
-#if DEBUG
-        NSString *fixtureOffset = NSProcessInfo.processInfo.environment[@"WQM_UI_CLEANER_SCROLL_OFFSET"];
-        if (fixtureOffset.length) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                CGFloat topInset = self.tableView.adjustedContentInset.top;
-                [self.tableView setContentOffset:CGPointMake(0, -topInset + fixtureOffset.doubleValue) animated:YES];
-            });
-        }
-#endif
     }];
 }
 

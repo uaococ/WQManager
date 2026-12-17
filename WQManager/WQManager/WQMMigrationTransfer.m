@@ -15,9 +15,6 @@ static BOOL WQMMigrationLocalHost(NSString *host)
     struct in_addr ipv4 = {0};
     if (inet_pton(AF_INET, host.UTF8String, &ipv4) == 1) {
         uint32_t address = ntohl(ipv4.s_addr);
-#if DEBUG && (TARGET_OS_SIMULATOR || TARGET_OS_OSX)
-        if (address == INADDR_LOOPBACK && [NSProcessInfo.processInfo.environment[@"WQM_UI_WIFI_LOOPBACK"] boolValue]) return YES;
-#endif
         return (address & 0xff000000) == 0x0a000000 || (address & 0xfff00000) == 0xac100000 ||
             (address & 0xffff0000) == 0xc0a80000 || (address & 0xffff0000) == 0xa9fe0000;
     }

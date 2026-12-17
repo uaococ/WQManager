@@ -12,23 +12,16 @@ typedef NS_ENUM(NSInteger, WQMBackupOrigin) {
     WQMBackupOriginSafety,
     /// Imported or received from another device.
     WQMBackupOriginImported,
-    /// Moved in from 0.7.0's Documents/AppBackups: shown and restorable as usual, but
-    /// never a rollback source and never a safety backup (decision 28).
-    WQMBackupOriginLegacy,
 };
 
 /// What the list shows for a backup without opening it.
 @interface WQMBackupRegistryEntry : NSObject
-/// Relative to the library: "bundle/name", or "_encrypted/<BackupID>" for a
-/// backup in the old, unsupported format.
+/// Relative to the library: "bundle/name".
 @property (nonatomic, copy) NSString *relativePath;
 @property (nonatomic) WQMBackupOrigin origin;
 @property (nonatomic, copy, nullable) NSString *safetyFor;
-/// SHA-256 (hex) of manifest.plist, or of the legacy header files for an
-/// old-format backup.
+/// SHA-256 (hex) of manifest.plist.
 @property (nonatomic, copy) NSString *fingerprint;
-/// A backup in the old format this version no longer opens; listed for deletion.
-@property (nonatomic) BOOL unsupportedFormat;
 @property (nonatomic, copy) NSString *bundleIdentifier;
 @property (nonatomic, copy) NSString *displayName;
 @property (nonatomic, copy) NSString *scopeCode;
@@ -68,9 +61,6 @@ typedef NS_ENUM(NSInteger, WQMBackupOrigin) {
 
 /// The content SHA-256 out of a WQAppsSupportFileFingerprint string.
 + (nullable NSString *)contentDigestOfFingerprint:(nullable NSString *)fingerprint;
-
-/// Tests: the registry file to use.
-+ (void)setPathForTesting:(nullable NSString *)path;
 
 @end
 

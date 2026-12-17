@@ -24,9 +24,6 @@ static void WQMShareExport(NSURL *url, UIViewController *host, UIView *sourceVie
     __weak UIViewController *_host;
     __weak UIView *_sourceView;
     BOOL _running;
-#if DEBUG
-    NSString *_debugPage;
-#endif
 }
 
 + (void)exportBackup:(WQMBackupRecord *)backup from:(UIViewController *)host sourceView:(UIView *)sourceView
@@ -39,23 +36,11 @@ static void WQMShareExport(NSURL *url, UIViewController *host, UIView *sourceVie
     [host presentViewController:sheet animated:YES completion:nil];
 }
 
-#if DEBUG
-- (instancetype)initForDebugPage:(NSString *)page
-{
-    self = [super initWithNibName:nil bundle:nil];
-    if (!self) return nil;
-    _debugPage = [page copy];
-    return self;
-}
-#endif
 
 - (void)viewDidLoad
 {
     [super viewDidLoad];
     [self showRunning];
-#if DEBUG
-    if (_debugPage) return;
-#endif
     [self run];
 }
 
@@ -67,9 +52,6 @@ static void WQMShareExport(NSURL *url, UIViewController *host, UIView *sourceVie
 
 - (NSString *)subtitle
 {
-#if DEBUG
-    if (_debugPage) return [NSString stringWithFormat:@"%@ · %@", @"示例 App", WQMFormatBytes(812ULL * 1000 * 1000)];
-#endif
     NSString *name = _backup.displayName.length ? _backup.displayName : _backup.bundleIdentifier;
     return _backup.totalBytes ? [NSString stringWithFormat:@"%@ · %@", name, WQMFormatBytes(_backup.totalBytes)] : name;
 }

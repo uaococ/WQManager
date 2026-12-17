@@ -37,16 +37,6 @@ static NSString *WQMAppIconStamp(NSString *bundleIdentifier);
 static NSString *WQMAppIconDigestOfImage(UIImage *image);
 static BOOL WQMAppIconIsKnownGenericPlaceholderImage(UIImage *image);
 
-#if DEBUG
-static BOOL WQMAppIconDebugSourceDisabled(NSString *key)
-{
-    return [NSProcessInfo.processInfo.environment[key] boolValue];
-}
-static BOOL WQMAppIconDebugLoggingEnabled(void)
-{
-    return [NSProcessInfo.processInfo.environment[@"WQM_ICON_DEBUG"] boolValue];
-}
-#endif
 
 @interface UIImage (WQMPrivateIcon)
 + (UIImage *)_applicationIconImageForBundleIdentifier:(NSString *)bundleIdentifier
@@ -501,9 +491,6 @@ static void WQMAppIconForgetCachedIcon(NSString *bundleIdentifier)
 
 static UIImage *WQMRealSystemIcon(NSString *bundleIdentifier)
 {
-#if DEBUG
-    if (WQMAppIconDebugSourceDisabled(@"WQM_UI_DISABLE_DIRECT_ICON")) return nil;
-#endif
     for (NSNumber *format in @[@10, @8, @2, @0, @1]) {
         UIImage *image = WQMSystemIconForFormat(bundleIdentifier, format.intValue);
         if (WQMAppIconLooksUsable(image) &&
@@ -592,11 +579,6 @@ static id WQMApplicationProxyForIdentifier(NSString *bundleIdentifier)
     } @catch (NSException *__unused exception) {
         return nil;
     }
-#if DEBUG
-    if (WQMAppIconDebugLoggingEnabled()) {
-        NSLog(@"WQM icon proxy %@ -> %@", bundleIdentifier, proxy);
-    }
-#endif
     return proxy;
 }
 
@@ -756,9 +738,6 @@ static UIImage *WQMApplicationProxyRenderedIcon(id proxy)
 
 static UIImage *WQMApplicationProxyIcon(id proxy)
 {
-#if DEBUG
-    if (WQMAppIconDebugSourceDisabled(@"WQM_UI_DISABLE_PROXY_ICON")) return nil;
-#endif
     if (!proxy) return nil;
     UIImage *rendered = WQMApplicationProxyRenderedIcon(proxy);
     if (rendered) return rendered;
@@ -778,12 +757,6 @@ static UIImage *WQMApplicationProxyIcon(id proxy)
                 : nil;
             BOOL usable = WQMAppIconLooksUsable(image);
             BOOL placeholder = usable && WQMAppIconLooksLikeKnownPlaceholder(image);
-#if DEBUG
-            if (WQMAppIconDebugLoggingEnabled()) {
-                NSLog(@"WQM icon proxy selector %@ variant %@ data %lu usable %d placeholder %d",
-                      selectorName, variant, (unsigned long)data.length, usable, placeholder);
-            }
-#endif
             if (usable && !placeholder) {
                 return image;
             }
@@ -849,9 +822,6 @@ static NSString *WQMAppBundlePath(NSString *bundleIdentifier)
 
 static UIImage *WQMSpringBoardIcon(NSString *bundleIdentifier)
 {
-#if DEBUG
-    if (WQMAppIconDebugSourceDisabled(@"WQM_UI_DISABLE_SPRINGBOARD_ICON")) return nil;
-#endif
     if (!bundleIdentifier.length) return nil;
     CFStringRef identifier = (__bridge CFStringRef)bundleIdentifier;
     WQMSPCopyIconValueFn dataFunction = WQMSPIconDataFunction();
@@ -872,9 +842,6 @@ static UIImage *WQMSpringBoardIcon(NSString *bundleIdentifier)
 
 static UIImage *WQMIconServicesIcon(NSString *bundleIdentifier)
 {
-#if DEBUG
-    if (WQMAppIconDebugSourceDisabled(@"WQM_UI_DISABLE_ICONSERVICES_ICON")) return nil;
-#endif
     if (!bundleIdentifier.length) return nil;
     static Class bundleIconClass;
     static Class descriptorClass;
@@ -922,9 +889,6 @@ static UIImage *WQMIconServicesIcon(NSString *bundleIdentifier)
 
 static UIImage *WQMCUICatalogIcon(NSString *bundlePath)
 {
-#if DEBUG
-    if (WQMAppIconDebugSourceDisabled(@"WQM_UI_DISABLE_CUICATALOG_ICON")) return nil;
-#endif
     NSString *catalogPath = [bundlePath stringByAppendingPathComponent:@"Assets.car"];
     if (![NSFileManager.defaultManager fileExistsAtPath:catalogPath]) return nil;
     dlopen("/System/Library/PrivateFrameworks/CoreUI.framework/CoreUI",
@@ -999,9 +963,6 @@ static UIImage *WQMCUICatalogIcon(NSString *bundlePath)
 
 static UIImage *WQMBundleIcon(NSString *bundleIdentifier)
 {
-#if DEBUG
-    if (WQMAppIconDebugSourceDisabled(@"WQM_UI_DISABLE_BUNDLE_ICON")) return nil;
-#endif
     NSString *bundlePath = WQMAppBundlePath(bundleIdentifier);
     if (!bundlePath.length) return nil;
 
@@ -1132,16 +1093,6 @@ static UIImage *WQMResolveIcon(NSString *bundleIdentifier)
 // JSON, matched by bundle identifier, in list order), then the public App
 // Store artwork lookup.
 
-static BOOL WQMAppIconRemoteEnabled(void)
-{
-    NSString *environment = NSProcessInfo.processInfo.environment[@"WQM_ICON_REMOTE"];
-    if (environment.length && !environment.boolValue) return NO;
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    if ([defaults objectForKey:@"WQMAppIconRemoteEnabled"]) {
-        return [defaults boolForKey:@"WQMAppIconRemoteEnabled"];
-    }
-    return YES;
-}
 
 /// Remote lookups in flight, bundle identifier -> the matching generation
 /// they started in. Refreshing the sources (or changing them) bumps the
@@ -1500,7 +1451,7 @@ static void WQMAppIconRefreshSources(BOOL evictCachedIcons, WQMAppIconRefreshCom
     static BOOL refreshing;
     static NSMutableArray<WQMAppIconRefreshCompletion> *waiters;
     NSArray<NSString *> *sources = WQMAppIconSourceURLs();
-    if (!sources.count || !WQMAppIconRemoteEnabled()) {
+    if (!sources.count) {
         if (completion) {
             dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
         }
@@ -1769,7 +1720,7 @@ static void WQMAppIconRunRemoteLookup(NSString *bundleIdentifier, NSString *disp
 
 static void WQMAppIconFetchRemoteIcon(NSString *bundleIdentifier, NSString *displayName)
 {
-    if (!bundleIdentifier.length || !WQMAppIconRemoteEnabled()) return;
+    if (!bundleIdentifier.length) return;
     // A remembered miss already covers the sources as they were when it
     // was recorded; refreshing, adding or removing a source clears it.
     if (WQMAppIconRemoteRecentlyMissed(bundleIdentifier)) return;
@@ -1942,8 +1893,7 @@ static void WQMAppIconFetchRemoteIcon(NSString *bundleIdentifier, NSString *disp
     // definitive miss (or remote icons off); a transient failure becomes
     // Loading again once the retry interval passes, so showing the row
     // asks again instead of the tile being permanent.
-    if (!WQMAppIconRemoteEnabled() ||
-        WQMAppIconRemoteRecentlyMissed(bundleIdentifier)) {
+    if (WQMAppIconRemoteRecentlyMissed(bundleIdentifier)) {
         return WQMAppIconStateUnavailable;
     }
     BOOL remotePending = NO;

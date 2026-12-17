@@ -976,7 +976,7 @@ static const NSUInteger WQMLargeFileLimit = 50;
 {
     if (!app || !app.accessAvailable || !app.identityKnown ||
         !app.bundleIdentifier.length || !app.containerPath.length) return nil;
-    NSString *identifier = WQMAppContainerIsUIFixture(app) ? nil : app.bundleIdentifier;
+    NSString *identifier = app.bundleIdentifier;
     return [[WQMSafeTrashContainer alloc] initWithPath:app.containerPath
                                                 device:app.containerDevice
                                                  inode:app.containerInode
@@ -1040,10 +1040,7 @@ static const NSUInteger WQMLargeFileLimit = 50;
         return;
     }
     WQMOperationRecord *record = [WQMOperationStore beginOperation:WQMOperationKindDeleteFiles
-                                                          appName:app.displayName ?: @""
                                                  bundleIdentifier:app.bundleIdentifier ?: @""];
-    record.scope = level;
-    record.safetyBackupPath = trash ?: @"";
     [WQMOperationStore updateRecord:record];
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -1070,18 +1067,8 @@ static const NSUInteger WQMLargeFileLimit = 50;
         if (trash && !removed) [WQMTrashStore discardEmptySessionAtPath:trash];
         dispatch_async(dispatch_get_main_queue(), ^{
             [WQMLongOperationBanner.shared hide];
-            if (!removed) record.safetyBackupPath = @"";
-            record.bytes = freed;
-            record.finishedAt = NSDate.date;
             record.status = removed == items.count ? WQMOperationStatusSuccess
                                                     : WQMOperationStatusFailure;
-            record.message = [NSString stringWithFormat:WQML(@"LENS_DELETE_DONE", @"删除 %lu 项"),
-                              (unsigned long)removed];
-            if (record.status == WQMOperationStatusFailure) {
-                record.errorMessage = [WQMSafeTrashMover failureSummaryForOutcomes:outcomes] ?:
-                    [NSString stringWithFormat:WQML(@"LENS_DELETE_FAILED", @"%lu 项未能删除"),
-                     (unsigned long)(items.count - removed)];
-            }
             [WQMOperationStore updateRecord:record];
 
             __strong typeof(weakSelf) self = weakSelf;

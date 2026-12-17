@@ -61,10 +61,8 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
              progress:(nullable void (^)(NSString *status))progress
            completion:(void (^)(BOOL success, NSString *message, NSError *_Nullable error))completion;
 
-+ (void)setRecoveryRootForTesting:(nullable NSString *)root;
 /// A restore that finished but could not move its safety backup into the library left it in
 /// staging with its journal: moved in now (else the next restore or repair does it).
-+ (void)finishCompletedRestoresAtLaunch;
 /// The same; `completion` (main queue) when it is done or there was nothing to do.
 + (void)finishCompletedRestoresAtLaunchWithCompletion:(nullable void (^)(void))completion;
 /// YES when the launch would move a safety backup in now (a finished restore left one),

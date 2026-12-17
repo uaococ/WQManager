@@ -1,5 +1,4 @@
 #import "WQMAppScanner.h"
-#import "WQMFixtureNames.h"
 #import "WQMScanConcurrency.h"
 #import "WQMPerf.h"
 #import "WQMScanHistory.h"
@@ -15,6 +14,7 @@
 
 static NSString *const kWQMAppDataRoot = @"/private/var/mobile/Containers/Data/Application";
 
+#if WQM_PERF_ENABLED
 static NSString *WQMScanDiagPath(void)
 {
     static NSString *path;
@@ -129,6 +129,12 @@ static void WQMScanDiagStop(NSString *note)
     WQMScanDiagWrite([NSString stringWithFormat:@"scan diag stop %@ %@\n", note, NSDate.date]);
     if (gScanDiagFD >= 0) { close(gScanDiagFD); gScanDiagFD = -1; }
 }
+#else
+#define WQMScanDiagStart(total) ((void)0)
+#define WQMScanDiagStop(note) ((void)0)
+#define WQMScanDiagAppend(line) ((void)0)
+#define WQMScanDiagSetStage(index, stage) ((void)0)
+#endif
 
 static BOOL WQMBundleIdentifierLooksValid(NSString *identifier)
 {
@@ -156,43 +162,6 @@ static BOOL WQMBundleIdentifierLooksValid(NSString *identifier)
 
 @end
 
-#if DEBUG
-static void WQMWriteSparseFile(NSString *path, unsigned long long bytes)
-{
-    NSFileManager *manager = NSFileManager.defaultManager;
-    [manager createDirectoryAtPath:path.stringByDeletingLastPathComponent
-       withIntermediateDirectories:YES attributes:nil error:nil];
-    [manager createFileAtPath:path contents:nil attributes:nil];
-    NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
-    [handle truncateFileAtOffset:bytes];
-    [handle closeFile];
-}
-
-// A synthetic container so the space lens has something to draw in the
-// simulator, where no real app container can be read.
-static NSString *WQMSeedContainerFixture(void)
-{
-    NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:@"WQMContainerFixture"];
-    if ([NSFileManager.defaultManager fileExistsAtPath:root]) return root;
-    unsigned long long GB = 1024ULL * 1024ULL * 1024ULL;
-    WQMWriteSparseFile([root stringByAppendingPathComponent:@"Documents/Work Files/chat.db"], 2.4 * GB);
-    WQMWriteSparseFile([root stringByAppendingPathComponent:@"Documents/Work Files/video/2026-11.mp4"], 2.1 * GB);
-    WQMWriteSparseFile([root stringByAppendingPathComponent:@"Documents/Download/books.epub"], 620 * 1024 * 1024);
-    WQMWriteSparseFile([root stringByAppendingPathComponent:@"Library/WorkMedia/video/moments.mp4"], 4.3 * GB);
-    WQMWriteSparseFile([root stringByAppendingPathComponent:@"Library/WorkMedia/image/stickers.zip"], 1.5 * GB);
-    WQMWriteSparseFile([root stringByAppendingPathComponent:@"Library/Caches/player.buffer"], 1.1 * GB);
-    WQMWriteSparseFile([root stringByAppendingPathComponent:@"Library/Preferences/com.example.social.plist"], 12 * 1024);
-    WQMWriteSparseFile([root stringByAppendingPathComponent:@"tmp/upload.part"], 780 * 1024 * 1024);
-    NSString *json = @"{\n  \"account\": \"wx_1024\",\n  \"nickname\": \"木木\",\n  \"theme\": \"dark\",\n"
-                      "  \"sync\": { \"enabled\": true, \"interval\": 30, \"lastAt\": \"2026-11-13T09:29:00Z\" },\n"
-                      "  \"folders\": [\"Documents\", \"Library\", \"tmp\"],\n  \"version\": 8\n}\n";
-    [json writeToFile:[root stringByAppendingPathComponent:@"Documents/settings.json"]
-           atomically:YES encoding:NSUTF8StringEncoding error:NULL];
-    NSData *png = [[NSData alloc] initWithBase64EncodedString:@"iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAATUlEQVR4nO3PAQnAMBDAwPqrkgmcu0EnIw+9wAnIWpIkaWDP3mcSA7X7Btb7nVEM1AzUDNQM1AzUDNQM1AzUDNQM1AzUDNTuG5Ak3dAPBFDy933JBvYAAAAASUVORK5CYII=" options:0];
-    [png writeToFile:[root stringByAppendingPathComponent:@"Documents/avatar.png"] atomically:YES];
-    return root;
-}
-#endif
 
 static dispatch_queue_t WQMScanQueue(void)
 {
@@ -247,100 +216,6 @@ static dispatch_queue_t WQMScanQueue(void)
         WQM_PERF_BEGIN(perfScan);
         WQM_PERF_BEGIN(perfStage);
 
-#if DEBUG
-        if ([NSProcessInfo.processInfo.environment[@"WQM_UI_FIXTURES"] boolValue]) {
-            // A deliberately slow fixture run, so UI tests can leave the tab
-            // mid-scan and prove the scan is not aborted by navigation.
-            NSTimeInterval slowScan =
-                [NSProcessInfo.processInfo.environment[@"WQM_UI_SLOW_SCAN"] doubleValue];
-            // Report once and then stay quiet: a progress callback ten times a
-            // second keeps the main thread churning, and XCUITest then refuses
-            // to tap anything until the operation ends — the exact interaction
-            // these tests need to perform mid-scan.
-            report(WQML(@"SCANNING_APPS", @"正在扫描"));
-            for (NSTimeInterval elapsed = 0; elapsed < slowScan; elapsed += 0.1) {
-                if (cancellation.isCancelled) {
-                    result.cancelled = YES;
-                    completion(result);
-                    return;
-                }
-                [NSThread sleepForTimeInterval:0.1];
-            }
-            NSArray<NSArray *> *fixtures = @[
-                @[@"社交", @"com.example.social", @(12884901888ULL)],
-                @[@"照片", @"com.apple.mobileslideshow", @(8697308774ULL)],
-                @[@"剪辑", @"com.example.editor", @(4939212390ULL)],
-                @[@"短视频", @"com.example.video", @(3758096384ULL)],
-                @[@"文件", @"com.apple.DocumentsApp", @(2473901162ULL)],
-            ];
-            NSMutableArray<WQMAppModel *> *apps = [NSMutableArray new];
-            BOOL limitedFixture =
-                [NSProcessInfo.processInfo.environment[@"WQM_UI_FIXTURES_LIMITED"] boolValue];
-            for (NSArray *fixture in fixtures) {
-                WQMAppModel *app = [[WQMAppModel alloc]
-                    initWithBundleIdentifier:fixture[1]
-                                displayName:WQMFixtureName(fixture[0])
-                              containerPath:(apps.count == 0
-                                             ? WQMSeedContainerFixture()
-                                             : [@"/private/var/mobile/Containers/Data/Application/"
-                                                stringByAppendingString:NSUUID.UUID.UUIDString])
-                                   dataSize:[fixture[2] unsignedLongLongValue]];
-                app.accessAvailable = YES;
-                app.identityKnown = YES;
-                app.containerDevice = 1;
-                app.containerInode = 1;
-                struct stat fixtureIdentity;
-                if (apps.count == 0 && lstat(app.containerPath.fileSystemRepresentation, &fixtureIdentity) == 0) {
-                    app.containerDevice = fixtureIdentity.st_dev;
-                    app.containerInode = fixtureIdentity.st_ino;
-                }
-                if (limitedFixture && apps.count == 1) {
-                    app.accessAvailable = NO;
-                    app.identityKnown = NO;
-                    app.sizeKnown = NO;
-                    app.dataSize = 0;
-                }
-                [apps addObject:app];
-            }
-            // A fixture run must not inherit the history a previous run left in
-            // the container: the same six seeded samples are what makes the trend
-            // chart and its delta predictable.
-            static BOOL resetFixtureHistory;
-            if (!resetFixtureHistory) {
-                resetFixtureHistory = YES;
-                [WQMScanHistory resetHistory];
-            }
-            if ((NSProcessInfo.processInfo.environment[@"WQM_UI_FEATURE"].length ||
-                 [NSProcessInfo.processInfo.environment[@"WQM_UI_GROWTH_HISTORY"] boolValue]) &&
-                [WQMScanHistory samplesForApp:apps.firstObject].count == 0) {
-                WQMAppModel *first = apps.firstObject;
-                unsigned long long original = first.dataSize;
-                for (NSUInteger index = 0; index < 6; index++) {
-                    first.dataSize = original - (6 - index) * 100ULL * 1024 * 1024;
-                    // Keep the arithmetic in floating point: `-3600 * (6 - index)` mixes
-                    // a signed literal with an unsigned count and wraps into a date
-                    // far past 2038, which the plist writer then cannot serialise.
-                    NSTimeInterval offset = -3600.0 * (NSTimeInterval)(6 - index);
-                    [WQMScanHistory recordApps:apps atDate:[NSDate dateWithTimeIntervalSinceNow:offset]];
-                }
-                first.dataSize = original;
-            }
-            result.apps = apps;
-            result.limitedCount = limitedFixture ? 1 : 0;
-            result.status = limitedFixture
-                ? [NSString stringWithFormat:
-                   WQML(@"SCAN_LIMITED_STATUS",
-                        @"%lu 个 App · %lu 个项目的访问、身份或大小受限"),
-                   (unsigned long)apps.count, 1UL]
-                : [NSString stringWithFormat:
-                   WQML(@"SCAN_FIXTURE_STATUS", @"%lu 个 App · UI 测试数据"),
-                   (unsigned long)apps.count];
-            WQMScanDiagStop(@"fixtures");
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{ completion(result); });
-            return;
-        }
-#endif
 
         NSArray<NSString *> *containers = wq_enumerate(kWQMAppDataRoot, 0, cancellation,
             ^(int64_t done, int64_t total, NSUInteger found) {

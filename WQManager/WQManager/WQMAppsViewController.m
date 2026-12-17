@@ -76,8 +76,6 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
 @property (nonatomic, strong, nullable) UIVisualEffectView *sheetBlurView;
 @end
 
-static BOOL WQMUIHidesFixtureSpinner(void);
-
 @implementation WQMAppsViewController {
     NSArray<WQMAppModel *> *_apps;
     NSArray<WQMAppModel *> *_visibleApps;
@@ -116,8 +114,6 @@ static BOOL WQMUIHidesFixtureSpinner(void);
     /// When the screen first came on: rows wait for the cards above them to start.
     CFTimeInterval _entranceStart;
     BOOL _didEnter;
-    BOOL _presentedFixtureActions;
-    BOOL _pushedFixtureLens;
     BOOL _pendingDataReload;
     WQMScanBannerLease *_bannerLease;
 }
@@ -148,8 +144,7 @@ static BOOL WQMUIHidesFixtureSpinner(void);
     [_summaryView.searchFilesTile addTarget:self action:@selector(showGlobalSearch) forControlEvents:UIControlEventTouchUpInside];
     [_summaryView.batchBackupTile addTarget:self action:@selector(showBackupQueue) forControlEvents:UIControlEventTouchUpInside];
     [_summaryView.usedButton addTarget:self action:@selector(showFileAudit) forControlEvents:UIControlEventTouchUpInside];
-    // Endless animations keep XCUITest waiting for the app to settle; fixtures get the plain spinner.
-    _summaryView.continuousScanMotion = !WQMUIHidesFixtureSpinner();
+    _summaryView.continuousScanMotion = YES;
     self.tableView.tableHeaderView = _summaryView;
     // The header is sized by hand in viewDidLayoutSubviews; rebuild its
     // fonts at a new text size.
@@ -185,18 +180,6 @@ static BOOL WQMUIHidesFixtureSpinner(void);
     if (_scanning) [_scanCancellation cancel];
 }
 
-#if DEBUG
-// The fixture scan runs on a timer; keeping the refresh spinner turning makes
-// XCUITest wait for the app to go idle, so a UI test could never reach the tab
-// bar while that scan is running. Production keeps the spinner.
-static BOOL WQMUIHidesFixtureSpinner(void)
-{
-    return [NSProcessInfo.processInfo.environment[@"WQM_UI_FIXTURES"] boolValue];
-}
-#else
-static BOOL WQMUIHidesFixtureSpinner(void) { return NO; }
-#endif
-
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
@@ -206,7 +189,7 @@ static BOOL WQMUIHidesFixtureSpinner(void) { return NO; }
     if (_scanning) {
         [self restoreScanBanner];
         [self updateSummary];
-        if (!self.refreshControl.isRefreshing && !WQMUIHidesFixtureSpinner()) [self.refreshControl beginRefreshing];
+        if (!self.refreshControl.isRefreshing) [self.refreshControl beginRefreshing];
     }
     [self flushDeferredListUpdates];
 }
@@ -224,66 +207,8 @@ static BOOL WQMUIHidesFixtureSpinner(void) { return NO; }
 {
     [super viewDidAppear:animated];
     if (![self.presentedViewController isKindOfClass:WQMAppActionsViewController.class]) [self removeSheetBlur];
-#if DEBUG
-    if (!_presentedFixtureActions &&
-        [NSProcessInfo.processInfo.environment[@"WQM_UI_ACTION_PANEL"] boolValue] &&
-        _visibleApps.count) {
-        _presentedFixtureActions = YES;
-        [self presentActionsForApp:_visibleApps.firstObject];
-    }
-    [self presentFixtureLensIfNeeded];
-#endif
 }
 
-- (void)presentFixtureLensIfNeeded
-{
-#if DEBUG
-    if (_pushedFixtureLens) return;
-    if (!_visibleApps.count) {
-        // 扫描还没回来时先退让，扫描完成前会再次调用；这里再兜一次，避免时序卡住。
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ [self presentFixtureLensIfNeeded]; });
-        return;
-    }
-    NSString *feature = NSProcessInfo.processInfo.environment[@"WQM_UI_FEATURE"];
-    if (![NSProcessInfo.processInfo.environment[@"WQM_UI_LENS"] boolValue] && !feature.length) return;
-    _pushedFixtureLens = YES;
-    WQMAppModel *app = _visibleApps.firstObject;
-    NSString *wanted = NSProcessInfo.processInfo.environment[@"WQM_UI_LENS_APP"];
-    if (wanted.length) {
-        for (WQMAppModel *candidate in _visibleApps) {
-            if ([candidate.bundleIdentifier isEqualToString:wanted]) { app = candidate; break; }
-        }
-    }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        if ([@[@"sqlite", @"sqlitedb", @"plist", @"text", @"image"] containsObject:feature]) {
-            NSDictionary *names = @{@"sqlite":@"inspection.sqlite", @"sqlitedb":@"inspection-database", @"plist":@"inspection.plist", @"text":@"large.txt", @"image":@"large.png"};
-            NSString *path = [[app.containerPath stringByAppendingPathComponent:@"Documents"] stringByAppendingPathComponent:names[feature]];
-            [self.navigationController pushViewController:[[WQMFilePreviewViewController alloc] initWithFilePath:path name:nil] animated:NO];
-        }
-        else if ([feature isEqual:@"diagnostics"]) [self.navigationController pushViewController:[WQMAccessViewController new] animated:NO];
-        else if ([feature isEqual:@"history"]) [self showStorageChanges];
-        else if ([feature isEqual:@"trend"]) [self.navigationController pushViewController:[[WQMStorageChangesViewController alloc] initWithApp:app] animated:NO];
-        else if ([feature isEqual:@"directory"]) [self.navigationController pushViewController:[[WQMDirectoryChangesViewController alloc] initWithApp:app] animated:NO];
-        else if ([feature isEqual:@"batch"]) [self showBackupQueue];
-        else if ([feature isEqual:@"files"]) [self.navigationController pushViewController:[[WQMSpaceLensViewController alloc] initWithApp:app] animated:NO];
-        else if ([feature isEqual:@"audit"]) [self showFileAudit];
-        else if ([feature isEqual:@"search"]) [self showGlobalSearch];
-        else if ([feature isEqual:@"containers"]) [self showContainers];
-        else if ([feature isEqual:@"tools"]) [self showAllTools];
-        else if ([feature isEqual:@"cleaner"]) [self.navigationController pushViewController:[[WQMCleanerViewController alloc] initWithApp:app] animated:NO];
-        else if ([feature isEqual:@"trash"]) [self.navigationController pushViewController:[WQMTrashViewController new] animated:NO];
-        else if ([feature isEqual:@"selection"]) [self.navigationController pushViewController:[[WQMBackupSelectionViewController alloc] initWithApp:app completion:^(WQMBackupScopeDescriptor *selection) {}] animated:NO];
-        else if ([feature isEqual:@"backup"] || [feature isEqual:@"compare"]) {
-            NSArray *records = [WQMBackupStore allBackups];
-            WQMBackupRecord *first = records.firstObject, *second = nil;
-            for (WQMBackupRecord *record in records) if (![record.path isEqual:first.path] && [record.bundleIdentifier isEqual:first.bundleIdentifier] && [record.requestedParts isEqual:first.requestedParts]) { second = record; break; }
-            if (first) [self.navigationController pushViewController:second && [feature isEqual:@"compare"] ? [[WQMFilesViewController alloc] initComparingOlder:second newer:first] : [[WQMFilesViewController alloc] initWithBackup:first] animated:NO];
-        } else [self showSpaceLensForApp:app];
-    });
-#endif
-}
 
 - (void)viewWillDisappear:(BOOL)animated
 {
@@ -302,7 +227,7 @@ static BOOL WQMUIHidesFixtureSpinner(void) { return NO; }
     if (!_scanning || _bannerLease.isActive) return;
     WQScanCancellation *cancellation = _scanCancellation;
     BOOL taken = [WQMLongOperationBanner tryStartOperationWithTitle:WQML(@"SCANNING_APPS", @"正在扫描")
-                                                            status:[self taggedStatus:_status]
+                                                            status:_status
                                                      cancelHandler:^{ [cancellation cancel]; }];
     if (!taken) return;   // Another operation owns the banner; the summary still shows the scan.
     if (!_bannerLease) _bannerLease = [WQMScanBannerLease new];
@@ -400,7 +325,7 @@ static BOOL WQMUIHidesFixtureSpinner(void) { return NO; }
     if (_scanning) {
         // A pull while the index scan runs must not invalidate the caches that
         // scan is walking; keep the spinner showing the scan that exists.
-        if (!self.refreshControl.isRefreshing && !WQMUIHidesFixtureSpinner()) [self.refreshControl beginRefreshing];
+        if (!self.refreshControl.isRefreshing) [self.refreshControl beginRefreshing];
         return;
     }
     // 首页下拉刷新只扫 App：图标用缓存，不刷新图标源、不清图标缓存。
@@ -412,16 +337,6 @@ static BOOL WQMUIHidesFixtureSpinner(void) { return NO; }
 
 - (void)loadInitialIndex
 {
-#if DEBUG
-    if ([NSProcessInfo.processInfo.environment[@"WQM_UI_FIXTURES"] boolValue]) {
-        [self scan];
-        return;
-    }
-    if ([NSProcessInfo.processInfo.environment[@"WQM_UI_FORCE_SCAN"] boolValue]) {
-        [self scan];
-        return;
-    }
-#endif
     WQMAppCacheSnapshot *cache = [WQMAppCache load];
     if (cache.apps.count) {
         _apps = cache.apps;
@@ -510,7 +425,7 @@ static BOOL WQMUIHidesFixtureSpinner(void) { return NO; }
     _statusStale = NO;
     [_animatedApps removeAllObjects];
     [self updateSummary];
-    if (!WQMUIHidesFixtureSpinner()) [self.refreshControl beginRefreshing];
+    [self.refreshControl beginRefreshing];
     if (!_apps.count) [self.tableView reloadData];
 
     WQMAppScanner *scanner = [WQMAppScanner new];
@@ -562,19 +477,6 @@ static BOOL WQMUIHidesFixtureSpinner(void) { return NO; }
         [self.refreshControl endRefreshing];
         [self reloadAppListForDataChange];
         if (self->_refreshDeferredUntilScanFinishes) [self flushPendingAppRefresh];
-#if DEBUG
-        if (!self->_presentedFixtureActions &&
-            [NSProcessInfo.processInfo.environment[@"WQM_UI_ACTION_PANEL"] boolValue] &&
-            self->_visibleApps.count) {
-            self->_presentedFixtureActions = YES;
-            WQMAppModel *fixture = self->_visibleApps.firstObject;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{
-                [self presentActionsForApp:fixture];
-            });
-        }
-        [self presentFixtureLensIfNeeded];
-#endif
     }];
 }
 
@@ -871,7 +773,7 @@ static BOOL WQMUIHidesFixtureSpinner(void) { return NO; }
         [storage addObject:@((double)(measured - top) * scale / total)];
         [storage addObject:@((double)split.other / total)];
     }
-    [_summaryView setStorage:split fractions:storage status:[self taggedStatus:_status]
+    [_summaryView setStorage:split fractions:storage status:_status
                     scanning:_scanning stale:_statusStale];
     [_summaryView setAppData:measured appCount:bySize.count];
     [_summaryView setChange:_appDataDelta];
@@ -1073,19 +975,6 @@ static BOOL WQMUIHidesFixtureSpinner(void) { return NO; }
     } else {
         [self showStorageChanges];
     }
-}
-
-/// UI tests need to see whether a scan was restarted or simply kept running.
-/// Off unless the test asks for it, and it never leaves DEBUG builds.
-- (NSString *)taggedStatus:(NSString *)status
-{
-#if DEBUG
-    if ([NSProcessInfo.processInfo.environment[@"WQM_UI_SCAN_TAG"] boolValue]) {
-        return [NSString stringWithFormat:@"%@ · 第%lu次扫描",
-                status, (unsigned long)_scanGeneration];
-    }
-#endif
-    return status;
 }
 
 /// A small "应用" on the leading side, and search on the

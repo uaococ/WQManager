@@ -1057,27 +1057,11 @@ static NSString *WQMContainersEntrySizeText(WQMContainerEntry *entry)
 ///
 /// A group with no container-manager identifier is browse-only: a move out of
 /// it could not prove, right before it happens, that the folder is still that
-/// group. Only the Debug UI fixtures go without one.
-static BOOL WQMContainerEntryIsUIFixture(WQMContainerEntry *entry);
-
+/// group.
 - (BOOL)canCleanupEntry:(WQMContainerEntry *)entry
 {
     if (entry == nil || entry.kind != WQMContainerKindSharedGroup || !entry.readable) return NO;
-    return entry.identifier.length > 0 || WQMContainerEntryIsUIFixture(entry);
-}
-
-/// The Debug UI fixtures live in our own tmp and carry no container-manager
-/// identifier. Always NO in Release builds.
-static BOOL WQMContainerEntryIsUIFixture(WQMContainerEntry *entry)
-{
-#if DEBUG
-    NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:@"WQMContainersFixture"];
-    return [NSProcessInfo.processInfo.environment[@"WQM_UI_FIXTURES"] boolValue] &&
-        WQRelativePathInside(root, entry.path) != nil;
-#else
-    (void)entry;
-    return NO;
-#endif
+    return entry.identifier.length > 0;
 }
 
 - (void)openBrowserForEntry:(WQMContainerEntry *)entry title:(NSString *)title

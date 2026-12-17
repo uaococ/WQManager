@@ -20,13 +20,6 @@ NS_ASSUME_NONNULL_BEGIN
 /// the backup (or, repairing, is back). Closing before starting calls nothing.
 @property (nonatomic, copy, nullable) void (^finishHandler)(BOOL success);
 
-#if DEBUG
-/// UI checks without touching any app: "confirm", "running", "unknown", "progress",
-/// "ok", "back", "no", "repair".
-@property (nonatomic, copy, nullable) NSString *debugStartPage;
-/// A sheet with made-up data for those checks.
-- (instancetype)initForDebugWithAppName:(NSString *)name;
-#endif
 
 @end
 

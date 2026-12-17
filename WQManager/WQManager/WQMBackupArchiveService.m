@@ -71,11 +71,6 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
         void (^finish)(NSURL *, NSError *) = ^(NSURL *url, NSError *error) {
             dispatch_async(dispatch_get_main_queue(), ^{ completion(url, error); });
         };
-        if (backup.unsupportedFormat) {
-            finish(nil, WQMArchiveError(8, WQML(@"BACKUP_UNSUPPORTED_DETAIL",
-                                                @"旧格式备份已不支持，无法恢复，只能删除。")));
-            return;
-        }
         NSString *root = WQMBackupStore.backupRoot;
         if (!WQMArchivePathInsideRoot(backup.path, root)) {
             finish(nil, WQMArchiveError(1, WQML(@"ARCHIVE_ERROR_OUTSIDE_ROOT",
@@ -105,10 +100,7 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
             return;
         }
         WQMOperationRecord *operation = [WQMOperationStore beginOperation:WQMOperationKindExport
-                                                                  appName:verified.displayName
                                                          bundleIdentifier:verified.bundleIdentifier];
-        operation.backupPath = verified.path;
-        operation.bytes = verified.totalBytes;
         [WQMOperationStore updateRecord:operation];
 
         NSURL *destination = [NSURL fileURLWithPath:
@@ -135,11 +127,6 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
             }
         }
         operation.status = error ? WQMOperationStatusFailure : WQMOperationStatusSuccess;
-        operation.finishedAt = NSDate.date;
-        operation.errorMessage = error.localizedDescription ?: @"";
-        operation.message = error
-            ? WQML(@"ARCHIVE_EXPORT_FAILED", @"导出失败")
-            : WQML(@"ARCHIVE_EXPORTED", @"备份包已生成");
         [WQMOperationStore updateRecord:operation];
         if (error) {
             [NSFileManager.defaultManager removeItemAtURL:destination.URLByDeletingLastPathComponent error:nil];
@@ -203,12 +190,6 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
         }
 
         NSString *reason = nil;
-        if ([WQMBackupStore isUnsupportedBackupAtPath:temporary.path]) {
-            [NSFileManager.defaultManager removeItemAtURL:temporary error:nil];
-            finish(nil, WQMArchiveError(8, WQML(@"BACKUP_UNSUPPORTED_DETAIL",
-                                                @"旧格式备份已不支持，无法恢复，只能删除。")));
-            return;
-        }
         WQMBackupRecord *imported = [WQMBackupRecord recordAtPath:temporary.path error:&reason];
         if (!imported || !WQMArchiveVerifyPayload(imported, nil, &reason)) {
             [NSFileManager.defaultManager removeItemAtURL:temporary error:nil];
@@ -218,9 +199,7 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
         }
 
         WQMOperationRecord *operation = [WQMOperationStore beginOperation:WQMOperationKindImport
-                                                                  appName:imported.displayName
                                                          bundleIdentifier:imported.bundleIdentifier];
-        operation.bytes = imported.totalBytes;
         [WQMOperationStore updateRecord:operation];
 
         NSString *bundleRoot = [[WQMBackupStore backupRoot]
@@ -259,12 +238,6 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
             }
         }
         operation.status = error ? WQMOperationStatusFailure : WQMOperationStatusSuccess;
-        operation.finishedAt = NSDate.date;
-        operation.backupPath = saved.path ?: @"";
-        operation.errorMessage = error.localizedDescription ?: @"";
-        operation.message = error
-            ? WQML(@"ARCHIVE_IMPORT_FAILED", @"导入失败")
-            : WQML(@"ARCHIVE_IMPORTED", @"备份已导入");
         [WQMOperationStore updateRecord:operation];
         if (!error) {
             [[NSNotificationCenter defaultCenter] postNotificationName:WQMBackupStoreDidChangeNotification object:nil];
@@ -293,12 +266,9 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
         NSString *staged = [folder.path stringByAppendingPathComponent:@"Backup.wqbackup"];
         NSString *digest = nil;
         NSString *reason = nil;
-        WQMBackupRecord *verified = backup.unsupportedFormat ? nil
-            : [WQMBackupRecord recordAtPath:backup.path error:&reason];
+        WQMBackupRecord *verified = [WQMBackupRecord recordAtPath:backup.path error:&reason];
         if (!verified) {
-            error = WQMArchiveError(8, backup.unsupportedFormat
-                ? WQML(@"BACKUP_UNSUPPORTED_DETAIL", @"旧格式备份已不支持，无法恢复，只能删除。")
-                : reason ?: WQML(@"BACKUP_ERROR_VALIDATION", @"备份校验失败"));
+            error = WQMArchiveError(8, reason ?: WQML(@"BACKUP_ERROR_VALIDATION", @"备份校验失败"));
         } else if (!WQMArchiveVerifyPayload(verified, progress, &reason)) {
             error = WQMArchiveError(2, reason ?: WQML(@"BACKUP_ERROR_VALIDATION", @"备份校验失败"));
         }
@@ -342,20 +312,13 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
                 continue;
             }
             NSString *reason = nil;
-            // An old-format backup sits under the legacy _encrypted folder; it
-            // moves as it is, so it can still be deleted from the bin.
-            WQMBackupRecord *verified = backup.unsupportedFormat
-                ? ([backup.path.stringByDeletingLastPathComponent.lastPathComponent isEqualToString:@"_encrypted"]
-                   ? [WQMBackupRecord unsupportedRecordAtPath:backup.path] : nil)
-                : [WQMBackupRecord recordAtPath:backup.path error:&reason];
+            WQMBackupRecord *verified = [WQMBackupRecord recordAtPath:backup.path error:&reason];
             if (!verified) {
                 [failures addObject:[NSString stringWithFormat:@"%@：%@", label,
                     reason ?: WQML(@"ARCHIVE_ERROR_RECORD_INVALID", @"备份记录无效")]];
                 continue;
             }
-            // Protection keeps a backup from being deleted, except an old-format
-            // one: it cannot be opened, nor can its protection be turned off.
-            if (verified.protectedBackup && !verified.unsupportedFormat) {
+            if (verified.protectedBackup) {
                 [failures addObject:[NSString stringWithFormat:@"%@：%@", label,
                     WQML(@"BACKUP_PROTECTED_DELETE", @"请先取消重要备份保护，再删除这份备份。")]];
                 continue;
@@ -384,7 +347,6 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
                 @"Directory": @YES,
                 WQMTrashItemKindKey: WQMTrashItemKindBackup,
                 WQMTrashItemBackupRelativePathKey: relative,
-                WQMTrashItemBackupUnsupportedFormatKey: @(verified.unsupportedFormat),
             } mutableCopy];
             WQMBackupRegistryEntry *row = [WQMBackupRegistry entryForPath:verified.path];
             if (row) entry[WQMTrashItemBackupRegistryEntryKey] = row.dictionary;
@@ -406,11 +368,7 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
         for (NSUInteger index = 0; index < planned.count; index++) {
             WQMBackupRecord *verified = planned[index];
             WQMOperationRecord *operation = [WQMOperationStore beginOperation:WQMOperationKindDeleteBackup
-                                                                      appName:verified.displayName
                                                              bundleIdentifier:verified.bundleIdentifier];
-            operation.backupPath = verified.path;
-            operation.safetyBackupPath = session ?: @"";
-            operation.bytes = verified.totalBytes;
             [WQMOperationStore updateRecord:operation];
             NSString *destination = [session stringByAppendingPathComponent:entries[index][@"Name"]];
             NSError *error = nil;
@@ -425,11 +383,6 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
                 trashed += 1;
             }
             operation.status = error ? WQMOperationStatusFailure : WQMOperationStatusSuccess;
-            operation.finishedAt = NSDate.date;
-            operation.errorMessage = error.localizedDescription ?: @"";
-            operation.message = error
-                ? WQML(@"ARCHIVE_DELETE_FAILED", @"删除备份失败")
-                : WQML(@"ARCHIVE_TRASHED", @"备份已移入回收站");
             [WQMOperationStore updateRecord:operation];
             if (error) {
                 [failures addObject:[NSString stringWithFormat:@"%@：%@",
@@ -447,9 +400,7 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
 {
     NSString *relative = item.backupRelativePath;
     NSArray<NSString *> *parts = relative.pathComponents;
-    BOOL shape = parts.count == 2 &&
-        (item.backupUnsupportedFormat ? [parts[0] isEqualToString:@"_encrypted"]
-                              : ![parts[0] isEqualToString:@"_encrypted"]);
+    BOOL shape = parts.count == 2 && ![parts[0] isEqualToString:@"_encrypted"];
     if (!shape || !item.path.length) {
         if (error) *error = WQMArchiveError(9, WQML(@"ARCHIVE_ERROR_RECORD_INVALID", @"备份记录无效"));
         return NO;
@@ -458,20 +409,12 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
     // fingerprint no longer matches its registry row, stays in the bin.
     NSString *reason = nil;
     NSString *fingerprint = nil;
-    if (item.backupUnsupportedFormat) {
-        if (![WQMBackupStore isUnsupportedBackupAtPath:item.path]) {
-            if (error) *error = WQMArchiveError(9, WQML(@"ARCHIVE_ERROR_RECORD_INVALID", @"备份记录无效"));
-            return NO;
-        }
-        fingerprint = [WQMBackupStore unsupportedFingerprintAtPath:item.path];
-    } else {
-        WQMBackupRecord *record = [WQMBackupRecord recordAtPath:item.path error:&reason];
-        if (!record) {
-            if (error) *error = WQMArchiveError(9, reason ?: WQML(@"ARCHIVE_ERROR_RECORD_INVALID", @"备份记录无效"));
-            return NO;
-        }
-        fingerprint = [WQMBackupRegistry contentDigestOfFingerprint:record.manifestFingerprint];
+    WQMBackupRecord *record = [WQMBackupRecord recordAtPath:item.path error:&reason];
+    if (!record) {
+        if (error) *error = WQMArchiveError(9, reason ?: WQML(@"ARCHIVE_ERROR_RECORD_INVALID", @"备份记录无效"));
+        return NO;
     }
+    fingerprint = [WQMBackupRegistry contentDigestOfFingerprint:record.manifestFingerprint];
     WQMBackupRegistryEntry *row = item.backupRegistryEntry
         ? [WQMBackupRegistryEntry entryWithKey:relative dictionary:item.backupRegistryEntry] : nil;
     if (item.backupRegistryEntry && (!row || ![row.fingerprint isEqualToString:fingerprint ?: @""])) {

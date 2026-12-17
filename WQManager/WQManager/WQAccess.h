@@ -9,12 +9,18 @@
 
 #import <Foundation/Foundation.h>
 #import "WQLaunchServices.h"
+#import "WQMPerf.h"
 #import <sys/stat.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
-// One line of the access and scan log, written to stderr.
+// One line of the access and scan log, written to stderr. Debug/perf builds
+// only: in a normal Release build the call and its arguments compile away.
+#if WQM_PERF_ENABLED
 void wq_log(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
+#else
+#define wq_log(...) ((void)0)
+#endif
 
 // Picks the app group the signer actually gave us. Nil when there is none.
 NSString *_Nullable wq_app_group(void);
