@@ -1131,16 +1131,12 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
         }
         NSString *journalPath = active[@"JournalPath"];
         NSString *message = WQML(@"RECOVERY_SUCCESS", @"已从自动安全备份回滚上次中断的恢复。");
-        if (staged) {
-            // A staged copy an interrupted restore (or an older version) left behind.
-            [NSFileManager.defaultManager removeItemAtPath:[WQMBackupStorage.stagingPath stringByAppendingPathComponent:
-                [kWQMRestoreStagingPrefix stringByAppendingString:restoreID]] error:nil];
-            NSString *note = nil;
-            WQMBackupRecord *kept = WQMRestoreCloseJournal(active, journalPath, safety, restoreID, report, &note);
-            if (note) message = [message stringByAppendingFormat:@"\n\n%@", note];
-        } else {
-            (void)WQMRestoreRemoveJournal(journalPath);
-        }
+        // A staged copy an interrupted restore left behind.
+        [NSFileManager.defaultManager removeItemAtPath:[WQMBackupStorage.stagingPath stringByAppendingPathComponent:
+            [kWQMRestoreStagingPrefix stringByAppendingString:restoreID]] error:nil];
+        NSString *note = nil;
+        WQMBackupRecord *kept = WQMRestoreCloseJournal(active, journalPath, safety, restoreID, report, &note);
+        if (note) message = [message stringByAppendingFormat:@"\n\n%@", note];
         finish(YES, message, nil);
     });
 }
