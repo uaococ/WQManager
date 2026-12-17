@@ -53,6 +53,7 @@ static NSSet<NSString *> *WQMExtensions(NSArray<NSString *> *values)
 }
 
 + (NSArray<WQMAuditFile *> *)filesFromCatalog:(WQMFileCatalog *)catalog
+                                     appName:(NSString *)appName
                             bundleIdentifier:(NSString *)bundleIdentifier
                                containerPath:(NSString *)containerPath
                                 includeCaches:(BOOL)includeCaches
