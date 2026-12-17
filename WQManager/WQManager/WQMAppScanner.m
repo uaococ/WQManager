@@ -130,10 +130,10 @@ static void WQMScanDiagStop(NSString *note)
     if (gScanDiagFD >= 0) { close(gScanDiagFD); gScanDiagFD = -1; }
 }
 #else
-#define WQMScanDiagStart(total) ((void)0)
-#define WQMScanDiagStop(note) ((void)0)
-#define WQMScanDiagAppend(line) ((void)0)
-#define WQMScanDiagSetStage(index, stage) ((void)0)
+#define WQMScanDiagStart(...) ((void)0)
+#define WQMScanDiagStop(...) ((void)0)
+#define WQMScanDiagAppend(...) ((void)0)
+#define WQMScanDiagSetStage(...) ((void)0)
 #endif
 
 static BOOL WQMBundleIdentifierLooksValid(NSString *identifier)
