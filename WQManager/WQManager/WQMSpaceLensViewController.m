@@ -216,6 +216,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     UIButton *_importButton;
     UILabel *_summaryLabel;
     UILabel *_footnoteLabel;
+    UIActivityIndicatorView *_loadingIndicator;
     UIButton *_backButton;
     // The top bar: one compact capsule holding, in order, paste (only while
     // something is staged), select, search, new folder and refresh.
@@ -910,6 +911,11 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     [self.view addSubview:header];
     [self.view addSubview:_tableView];
     [self.view addSubview:_footnoteLabel];
+    _loadingIndicator = [[UIActivityIndicatorView alloc]
+        initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    _loadingIndicator.hidesWhenStopped = YES;
+    _loadingIndicator.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_loadingIndicator];
     // No custom edge gesture: the system pop gesture takes the left edge
     // straight back to the previous page (see updateEdgeNavigation).
 
@@ -939,6 +945,8 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         [_footnoteLabel.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor constant:24],
         [_footnoteLabel.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor constant:-24],
         [_footnoteLabel.bottomAnchor constraintEqualToAnchor:guide.bottomAnchor constant:-8],
+        [_loadingIndicator.centerXAnchor constraintEqualToAnchor:guide.centerXAnchor],
+        [_loadingIndicator.centerYAnchor constraintEqualToAnchor:_tableView.centerYAnchor],
 
         [_actionBar.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor constant:16],
         [_actionBar.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor constant:-16],
@@ -1252,6 +1260,15 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     _cancellation = [WQScanCancellation new];
     WQScanCancellation *token = _cancellation;
     _loading = YES;
+    // The previous level's rows must not stay on screen while this
+    // folder loads: they were still tappable, and a tap appended the
+    // old name to the new path (media -> media/media). Clear them
+    // now and show the loading state instead.
+    _children = @[];
+    _searchResults = @[];
+    [_picked removeAllIndexes];
+    [UIView performWithoutAnimation:^{ [_tableView reloadData]; }];
+    [_loadingIndicator startAnimating];
     NSString *name = [_titles.lastObject length] ? _titles.lastObject : (_app.displayName ?: _standaloneTitle);
     _summaryLabel.text = [NSString stringWithFormat:WQML(@"LENS_MEASURING", @"正在测量 %@"), name];
     _footnoteLabel.hidden = YES;
@@ -1291,6 +1308,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         dispatch_async(dispatch_get_main_queue(), ^{
             if (token.isCancelled) return;
             self->_loading = NO;
+            [self->_loadingIndicator stopAnimating];
             if (!children) {
                 [self showUnavailable:result];
                 return;
@@ -1305,6 +1323,8 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 
 - (void)showUnavailable:(WQMeasureResult)result
 {
+    _loading = NO;
+    [_loadingIndicator stopAnimating];
     _children = @[];
     [_tableView reloadData];
     _footnoteLabel.hidden = NO;
@@ -1318,6 +1338,8 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 
 - (void)applyChildren:(NSArray<NSDictionary<NSString *, id> *> *)children result:(WQMeasureResult)result
 {
+    _loading = NO;
+    [_loadingIndicator stopAnimating];
     _children = children;
     [self updateSummary];
 
@@ -2135,7 +2157,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
         trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
 {
     // Selected rows already have the action bar; a swipe there would be ambiguous.
-    if (_picking) return nil;
+    if (_picking || _loading) return nil;
     NSArray<NSDictionary<NSString *, id> *> *rows = [self rows];
     if ((NSUInteger)indexPath.row >= rows.count) return nil;
     NSDictionary *child = rows[(NSUInteger)indexPath.row];
@@ -2213,7 +2235,9 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
 {
     WQMLensCell *cell = [tableView dequeueReusableCellWithIdentifier:@"cell" forIndexPath:indexPath];
-    NSDictionary *child = [self rows][(NSUInteger)indexPath.row];
+    NSArray<NSDictionary<NSString *, id> *> *rows = [self rows];
+    if ((NSUInteger)indexPath.row >= rows.count) return;
+    NSDictionary *child = rows[(NSUInteger)indexPath.row];
     BOOL directory = [child[WQChildIsDirectoryKey] boolValue];
     NSString *relative = child[@"WQMRelativePath"];
     // A search row says where it lives; its folder size was not measured
@@ -2241,6 +2265,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
 {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (_loading) return;
     if (_picking) {
         if ([_picked containsIndex:(NSUInteger)indexPath.row]) {
             [_picked removeIndex:(NSUInteger)indexPath.row];
@@ -2252,7 +2277,9 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
         [self updateActionBar];
         return;
     }
-    NSDictionary *child = [self rows][(NSUInteger)indexPath.row];
+    NSArray<NSDictionary<NSString *, id> *> *rows = [self rows];
+    if ((NSUInteger)indexPath.row >= rows.count) return;
+    NSDictionary *child = rows[(NSUInteger)indexPath.row];
     NSString *name = child[WQChildNameKey];
     // An entry without a name cannot be opened or appended to the path stack.
     if (!name.length) return;
