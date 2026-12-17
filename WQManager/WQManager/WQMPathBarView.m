@@ -1,18 +1,13 @@
 #import "WQMPathBarView.h"
 #import "WQMLanguageManager.h"
 
-/// The one gap used between the path and the copy button and between the
-/// copy and favorite buttons, so the two distances match.
+/// The gap between the path and the copy button.
 static const CGFloat WQMPathBarButtonGap = 12;
 
 @implementation WQMPathBarView {
     UIScrollView *_scrollView;
     UIStackView *_contentStack;
     UIButton *_copyButton;
-    UIButton *_favoriteButton;
-    NSLayoutConstraint *_copyToFavorite;
-    NSLayoutConstraint *_copyToEdge;
-    NSLayoutConstraint *_favoriteToEdge;
     BOOL _needsScrollToEnd;
     NSInteger _locationIndex;
 }
@@ -38,11 +33,7 @@ static const CGFloat WQMPathBarButtonGap = 12;
         _copyButton = [self actionButtonWithSymbol:@"square.on.square"
                                               label:WQML(@"LENS_COPY_PATH", @"复制路径")
                                              action:@selector(copyTapped)];
-        _favoriteButton = [self actionButtonWithSymbol:@"star"
-                                                  label:WQML(@"LENS_FAVORITE_PATH", @"收藏路径")
-                                                 action:@selector(favoriteTapped)];
         [self addSubview:_copyButton];
-        [self addSubview:_favoriteButton];
 
         [NSLayoutConstraint activateConstraints:@[
             [_scrollView.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
@@ -57,15 +48,9 @@ static const CGFloat WQMPathBarButtonGap = 12;
             [_contentStack.heightAnchor constraintEqualToAnchor:_scrollView.frameLayoutGuide.heightAnchor],
             [_copyButton.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
             [_copyButton.widthAnchor constraintEqualToConstant:20],
-            [_favoriteButton.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
-            [_favoriteButton.widthAnchor constraintEqualToConstant:20],
             [self.heightAnchor constraintGreaterThanOrEqualToConstant:24],
         ]];
-        _copyToFavorite = [_favoriteButton.leadingAnchor constraintEqualToAnchor:_copyButton.trailingAnchor
-                                                                       constant:WQMPathBarButtonGap];
-        _favoriteToEdge = [_favoriteButton.trailingAnchor constraintEqualToAnchor:self.trailingAnchor];
-        _copyToEdge = [_copyButton.trailingAnchor constraintEqualToAnchor:self.trailingAnchor];
-        [self updateButtonLayout];
+        [_copyButton.trailingAnchor constraintEqualToAnchor:self.trailingAnchor].active = YES;
         _needsScrollToEnd = YES;
         _locationIndex = -1;
         _segmentsTappable = YES;
@@ -74,11 +59,9 @@ static const CGFloat WQMPathBarButtonGap = 12;
 }
 
 - (void)setCopyAccessibilityIdentifier:(NSString *)copyID
-              favoriteAccessibilityIdentifier:(NSString *)favoriteID
                       locationSegmentIndex:(NSInteger)locationIndex
 {
     _copyButton.accessibilityIdentifier = copyID;
-    _favoriteButton.accessibilityIdentifier = favoriteID;
     _locationIndex = locationIndex;
 }
 
@@ -98,37 +81,10 @@ static const CGFloat WQMPathBarButtonGap = 12;
     return button;
 }
 
-- (void)updateButtonLayout
-{
-    BOOL hasFavorite = _favoriteHandler != nil;
-    _favoriteButton.hidden = !hasFavorite;
-    _copyToFavorite.active = hasFavorite;
-    _favoriteToEdge.active = hasFavorite;
-    _copyToEdge.active = !hasFavorite;
-}
-
-- (void)setFavoriteHandler:(dispatch_block_t)favoriteHandler
-{
-    _favoriteHandler = [favoriteHandler copy];
-    [self updateButtonLayout];
-}
-
 - (void)setCopyHandler:(dispatch_block_t)copyHandler
 {
     _copyHandler = [copyHandler copy];
     _copyButton.hidden = copyHandler == nil;
-}
-
-- (void)setFavoriteSelected:(BOOL)favoriteSelected
-{
-    _favoriteSelected = favoriteSelected;
-    NSString *symbol = favoriteSelected ? @"star.fill" : @"star";
-    [_favoriteButton setImage:[UIImage systemImageNamed:symbol
-        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13
-            weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
-    _favoriteButton.tintColor = favoriteSelected ? UIColor.systemYellowColor
-                                                  : UIColor.secondaryLabelColor;
-    _favoriteButton.accessibilityLabel = WQML(@"FAVORITE_ADD", @"收藏到常用路径");
 }
 
 - (void)setSegmentsTappable:(BOOL)segmentsTappable
@@ -206,11 +162,6 @@ static const CGFloat WQMPathBarButtonGap = 12;
 - (void)copyTapped
 {
     if (self.copyHandler) self.copyHandler();
-}
-
-- (void)favoriteTapped
-{
-    if (self.favoriteHandler) self.favoriteHandler();
 }
 
 @end

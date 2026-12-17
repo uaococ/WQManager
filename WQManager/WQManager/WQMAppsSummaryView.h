@@ -6,9 +6,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// A tappable card in the Tools row.
 @interface WQMAppsTile : UIControl
-/// The figure or headline, e.g. "+104.86 MB" or "前往路径".
+/// The figure or headline, e.g. "+104.86 MB" or "应用共享容器".
 @property (nonatomic, strong, readonly) UILabel *titleLabel;
-/// What it is, e.g. "输入路径打开". Hidden on the changes tile, which shows
+/// What it is, e.g. "AppGroup". Hidden on the changes tile, which shows
 /// only the size figure.
 @property (nonatomic, strong, readonly) UILabel *detailLabel;
 - (instancetype)initWithSymbol:(NSString *)symbol;
@@ -20,16 +20,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// The System Group chip.
 @property (nonatomic, strong, readonly) WQMAppsTile *systemGroupTile;
-/// The Favorite Paths chip.
-@property (nonatomic, strong, readonly) WQMAppsTile *favoritesTile;
 /// The App shared containers chip.
 @property (nonatomic, strong, readonly) WQMAppsTile *appSharedTile;
 /// Storage changes figure behind the big number: icon and signed size.
 @property (nonatomic, strong, readonly) UIControl *changeButton;
-/// The Go to Path chip: asks for a path and opens it.
-@property (nonatomic, strong, readonly) WQMAppsTile *goToPathTile;
-/// The Search Files chip.
-@property (nonatomic, strong, readonly) WQMAppsTile *searchFilesTile;
 /// The Batch Backup chip.
 @property (nonatomic, strong, readonly) WQMAppsTile *batchBackupTile;
 /// The big App-data figure: tapping it opens Large Files.

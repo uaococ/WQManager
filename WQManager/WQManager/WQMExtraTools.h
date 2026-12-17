@@ -3,7 +3,7 @@
 //  WQManager
 //
 //  Features ported from WQFiles (GPL-3.0) at the user's selection:
-//  text/plist editing, ZIP compress/extract, favorite paths, clear app data, app bundle browsing and blobswap sandbox
+//  text/plist editing, ZIP compress/extract, clear app data, app bundle browsing and blobswap sandbox
 //  tokens. GPL-3.0, same as the rest of the app.
 //
 
@@ -18,13 +18,6 @@ NS_ASSUME_NONNULL_BEGIN
 BOOL wqm_token_covers_path(NSString *path);
 
 @interface WQMExtraTools : NSObject
-
-#pragma mark Favorite paths （常用路径）
-+ (NSArray<NSString *> *)favoritePaths;
-+ (BOOL)isFavoritePath:(NSString *)path;
-/// Toggles and returns the new state.
-+ (BOOL)toggleFavoritePath:(NSString *)path;
-+ (void)removeFavoritePath:(NSString *)path;
 
 #pragma mark Sandbox token (blobswap)
 /// Re-consumes saved tokens; call once at launch.
@@ -67,10 +60,6 @@ BOOL wqm_token_covers_path(NSString *path);
 /// Editors check this before offering any edit entry.
 + (BOOL)isReadOnlyPath:(NSString *)path;
 
-@end
-
-/// 常用路径 list: tap a folder to browse it, a file to preview it.
-@interface WQMFavoritesViewController : UITableViewController
 @end
 
 /// Plain-text editor with a save button writing back to the original file.

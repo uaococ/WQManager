@@ -57,24 +57,10 @@
             [self promptRenamePath:path presenter:weakPresenter refresh:refresh];
         }]];
     }
-    // Favorite (single path) and ZIP compress/extract ride the same menu
-    // in every file list.
+    // ZIP compress/extract ride the same menu in every file list.
     __weak UIViewController *weakPresenter = presenter;
     if (paths.count == 1) {
         NSString *path = paths.firstObject;
-        BOOL favorite = [WQMExtraTools isFavoritePath:path];
-        [actions addObject:[UIAction
-            actionWithTitle:favorite ? WQML(@"FAVORITE_REMOVE", @"取消收藏")
-                                     : WQML(@"FAVORITE_ADD", @"收藏到常用路径")
-                      image:[UIImage systemImageNamed:favorite ? @"star.fill" : @"star"]
-                 identifier:nil
-                    handler:^(__unused UIAction *action) {
-            BOOL now = [WQMExtraTools toggleFavoritePath:path];
-            [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
-            [WQMAlertPresenter showToast:now ? WQML(@"FAVORITE_ADDED", @"已收藏")
-                                             : WQML(@"FAVORITE_REMOVED", @"已取消收藏")];
-            if (refresh) refresh();
-        }]];
         if ([WQMExtraTools isZipPath:path]) {
             [actions addObject:[UIAction
                 actionWithTitle:WQML(@"ZIP_EXTRACT", @"解压到当前文件夹")
@@ -94,12 +80,8 @@
         [WQMExtraTools compressPaths:paths presenter:weakPresenter refresh:refresh];
     }]];
     if (noAccess) {
-        for (UIAction *action in actions) {
-            // Favoriting a path needs no access to the item itself.
-            if (![action.title isEqualToString:WQML(@"FAVORITE_ADD", @"收藏到常用路径")] &&
-                ![action.title isEqualToString:WQML(@"FAVORITE_REMOVE", @"取消收藏")])
-                action.attributes |= UIMenuElementAttributesDisabled;
-        }
+        for (UIAction *action in actions)
+            action.attributes |= UIMenuElementAttributesDisabled;
     }
     return actions;
 }

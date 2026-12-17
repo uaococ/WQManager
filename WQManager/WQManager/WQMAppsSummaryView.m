@@ -510,18 +510,6 @@ static NSString *WQMAppsUsedOfTotal(unsigned long long used, unsigned long long 
     _appSharedTile.detailLabel.text = @"AppGroup";
     _appSharedTile.accessibilityLabel = WQML(@"APP_TOOL_SHARED_DATA_HOME", @"应用共享容器");
     _appSharedTile.accessibilityValue = @"AppGroup";
-    _searchFilesTile = [[WQMAppsTile alloc] initWithSymbol:@"magnifyingglass"];
-    _searchFilesTile.accessibilityIdentifier = @"apps.tile.search-files";
-    _searchFilesTile.titleLabel.text = WQML(@"APP_TOOL_SEARCH_FILES", @"搜索文件");
-    _searchFilesTile.detailLabel.text = WQML(@"SEARCH_FILES_DETAIL", @"按文件名搜索");
-    _searchFilesTile.accessibilityLabel = WQML(@"APP_TOOL_SEARCH_FILES", @"搜索文件");
-    _searchFilesTile.accessibilityValue = WQML(@"SEARCH_FILES_DETAIL", @"按文件名搜索");
-    _favoritesTile = [[WQMAppsTile alloc] initWithSymbol:@"star"];
-    _favoritesTile.accessibilityIdentifier = @"apps.tile.favorites";
-    _favoritesTile.titleLabel.text = WQML(@"FAVORITE_PATHS", @"常用路径");
-    _favoritesTile.detailLabel.text = WQML(@"FAVORITE_PATHS_DETAIL", @"收藏的文件夹");
-    _favoritesTile.accessibilityLabel = WQML(@"FAVORITE_PATHS", @"常用路径");
-    _favoritesTile.accessibilityValue = WQML(@"FAVORITE_PATHS_DETAIL", @"收藏的文件夹");
 
     _systemGroupTile = [[WQMAppsTile alloc] initWithSymbol:@"lock.shield"];
     _systemGroupTile.accessibilityIdentifier = @"apps.tile.system-group";
@@ -529,12 +517,6 @@ static NSString *WQMAppsUsedOfTotal(unsigned long long used, unsigned long long 
     _systemGroupTile.detailLabel.text = @"SystemGroup";
     _systemGroupTile.accessibilityLabel = WQML(@"SYSTEM_GROUP", @"系统共享容器");
     _systemGroupTile.accessibilityValue = @"SystemGroup";
-    _goToPathTile = [[WQMAppsTile alloc] initWithSymbol:@"folder"];
-    _goToPathTile.accessibilityIdentifier = @"apps.tile.go-to-path";
-    _goToPathTile.titleLabel.text = WQML(@"GO_TO_PATH", @"前往路径");
-    _goToPathTile.detailLabel.text = WQML(@"GO_TO_PATH_DETAIL", @"输入路径打开");
-    _goToPathTile.accessibilityLabel = WQML(@"GO_TO_PATH", @"前往路径");
-    _goToPathTile.accessibilityValue = WQML(@"GO_TO_PATH_DETAIL", @"输入路径打开");
     _batchBackupTile = [[WQMAppsTile alloc] initWithSymbol:@"square.stack.3d.up"];
     _batchBackupTile.accessibilityIdentifier = @"apps.tile.batch-backup";
     _batchBackupTile.titleLabel.text = WQML(@"BATCH_BACKUP", @"批量备份");
@@ -542,28 +524,23 @@ static NSString *WQMAppsUsedOfTotal(unsigned long long used, unsigned long long 
     _batchBackupTile.accessibilityLabel = WQML(@"BATCH_BACKUP", @"批量备份");
     _batchBackupTile.accessibilityValue = WQML(@"BATCH_BACKUP_DETAIL", @"一次备份多个");
 
-    // Two rows of three, in the order chosen on the home screen. The
-    // left column (应用共享容器 / 系统共享容器, the long titles) is only
-    // slightly wider than the other two, so the right-hand details fit
-    // whole and no tile is left with a band of empty space.
-    UIStackView *topRow = [[UIStackView alloc] initWithArrangedSubviews:@[_appSharedTile, _searchFilesTile, _favoritesTile]];
-    topRow.spacing = 8;
-    topRow.alignment = UIStackViewAlignmentCenter;
-    UIStackView *bottomRow = [[UIStackView alloc] initWithArrangedSubviews:@[_systemGroupTile, _batchBackupTile, _goToPathTile]];
-    bottomRow.spacing = 8;
-    bottomRow.alignment = UIStackViewAlignmentCenter;
-    _tiles = [[UIStackView alloc] initWithArrangedSubviews:@[topRow, bottomRow]];
+    // One row of three, in the order chosen on the home screen. The two
+    // container tiles (应用共享容器 / 系统共享容器, the long titles) are
+    // only slightly wider than 批量备份, so every title fits whole and no
+    // tile is left with a band of empty space.
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_appSharedTile, _systemGroupTile, _batchBackupTile]];
+    row.spacing = 8;
+    row.alignment = UIStackViewAlignmentCenter;
+    _tiles = [[UIStackView alloc] initWithArrangedSubviews:@[row]];
     _tiles.axis = UILayoutConstraintAxisVertical;
     _tiles.spacing = 8;
     _tiles.alignment = UIStackViewAlignmentFill;
     [_systemGroupTile.widthAnchor constraintEqualToAnchor:_appSharedTile.widthAnchor].active = YES;
-    for (WQMAppsTile *tile in @[_searchFilesTile, _favoritesTile, _goToPathTile, _batchBackupTile]) {
-        // 0.96 / 1.08 of the left column: left ~8% wider than an equal
-        // third, the rest ~4% narrower.
-        [tile.widthAnchor constraintEqualToAnchor:_appSharedTile.widthAnchor
-                                       multiplier:0.96 / 1.08].active = YES;
-    }
-    for (WQMAppsTile *tile in @[_searchFilesTile, _favoritesTile, _systemGroupTile, _goToPathTile, _batchBackupTile]) {
+    // 0.96 / 1.08 of a container tile: containers ~8% wider than an equal
+    // third, 批量备份 ~4% narrower.
+    [_batchBackupTile.widthAnchor constraintEqualToAnchor:_appSharedTile.widthAnchor
+                                               multiplier:0.96 / 1.08].active = YES;
+    for (WQMAppsTile *tile in @[_systemGroupTile, _batchBackupTile]) {
         [tile.heightAnchor constraintEqualToAnchor:_appSharedTile.heightAnchor].active = YES;
     }
     [self setAppData:0 appCount:0];
@@ -630,11 +607,10 @@ static NSString *WQMAppsUsedOfTotal(unsigned long long used, unsigned long long 
     // Fonts built from UIFontMetrics are fixed at creation: rebuild them.
     _captionLabel.font = WQMScaledFont(14, UIFontWeightRegular, UIFontTextStyleSubheadline, 26);
     _statusLabel.font = WQMScaledFont(11.5, UIFontWeightRegular, UIFontTextStyleCaption1, 20);
-    [_systemGroupTile updateFonts];
-    [_favoritesTile updateFonts];
     [_appSharedTile updateFonts];
+    [_systemGroupTile updateFonts];
+    [_batchBackupTile updateFonts];
     _changeLabel.font = WQMMotionTabularFont(WQMScaledFont(14, UIFontWeightSemibold, UIFontTextStyleSubheadline, 24));
-    [_goToPathTile updateFonts];
     [self updateAppDataText];
     [self updateUsedText];
     [self setNeedsLayout];

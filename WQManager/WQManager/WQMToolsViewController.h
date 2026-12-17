@@ -7,7 +7,6 @@ typedef NS_ENUM(NSInteger, WQMTool) {
     WQMToolRecentGrowth = 0,
     WQMToolStorageChanges,
     WQMToolLargeFiles,
-    WQMToolSearchFiles,
     WQMToolBatchBackup,
     WQMToolSharedData,
 };

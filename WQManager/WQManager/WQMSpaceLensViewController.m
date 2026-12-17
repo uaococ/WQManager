@@ -81,11 +81,8 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *subtitleLabel;
 @property (nonatomic, strong) UIImageView *chevronView;
-@property (nonatomic, strong) UIImageView *checkView;
-@property (nonatomic) BOOL showsDisclosure;
 - (void)configureTitle:(NSString *)title subtitle:(NSString *)subtitle
              directory:(BOOL)directory noAccess:(BOOL)noAccess readOnly:(BOOL)readOnly;
-- (void)setPicking:(BOOL)picking picked:(BOOL)picked;
 @end
 
 @implementation WQMLensCell
@@ -134,14 +131,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     _chevronView.tintColor = WQMTheme.separatorColor;
     [_card addSubview:_chevronView];
 
-    _checkView = [UIImageView new];
-    _checkView.translatesAutoresizingMaskIntoConstraints = NO;
-    _checkView.contentMode = UIViewContentModeScaleAspectFit;
-    _checkView.image = [UIImage systemImageNamed:@"circle"];
-    _checkView.tintColor = WQMTheme.textSecondaryColor;
-    _checkView.hidden = YES;
-    [_card addSubview:_checkView];
-
     [NSLayoutConstraint activateConstraints:@[
         [_card.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:3],
         [_card.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-3],
@@ -167,10 +156,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         [_chevronView.widthAnchor constraintEqualToConstant:12],
         [_chevronView.heightAnchor constraintEqualToConstant:20],
 
-        [_checkView.trailingAnchor constraintEqualToAnchor:_card.trailingAnchor constant:-14],
-        [_checkView.centerYAnchor constraintEqualToAnchor:_card.centerYAnchor],
-        [_checkView.widthAnchor constraintEqualToConstant:22],
-        [_checkView.heightAnchor constraintEqualToConstant:22],
     ]];
     return self;
 }
@@ -187,17 +172,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     self.iconView.image = [UIImage systemImageNamed:WQMFileSymbolName(title, directory)];
     self.iconView.tintColor = noAccess ? WQMTheme.textSecondaryColor
         : WQMFileTint(title, directory);
-    self.showsDisclosure = directory;
     self.chevronView.hidden = !directory;
-    self.checkView.hidden = YES;
-}
-
-- (void)setPicking:(BOOL)picking picked:(BOOL)picked
-{
-    self.checkView.hidden = !picking;
-    self.chevronView.hidden = picking || !self.showsDisclosure;
-    self.checkView.image = [UIImage systemImageNamed:picked ? @"checkmark.circle.fill" : @"circle"];
-    self.checkView.tintColor = picked ? WQMTheme.accentColor : WQMTheme.textSecondaryColor;
 }
 
 @end
@@ -219,10 +194,9 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     UIActivityIndicatorView *_loadingIndicator;
     UIButton *_backButton;
     // The top bar: one compact capsule holding, in order, paste (only while
-    // something is staged), select, search, new folder and refresh.
+    // something is staged), search, new folder and import.
     UIView *_topBarCapsule;
     UIButton *_pasteButton;
-    UIButton *_selectButton;
     UIButton *_searchButton;
     UIButton *_newFolderButton;
     UISearchBar *_searchBar;
@@ -252,17 +226,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     NSMutableDictionary<NSString *, NSArray<NSDictionary<NSString *, id> *> *> *_cache;
     NSArray<NSDictionary<NSString *, id> *> *_children;
     BOOL _loading;
-    UIView *_actionBar;
-    UILabel *_actionLabel;
-    UIButton *_copyButton;
-    UIButton *_cutButton;
-    UIButton *_exportButton;
-    UIButton *_deleteButton;
-    /// Picked items by full path, never by row: rows change when the
-    /// folder level, search results or sort order change, and a row
-    /// number would silently point at a different file.
-    NSMutableSet<NSString *> *_pickedPaths;
-    BOOL _picking;
     BOOL _needsDataRefresh;
     BOOL _browsingCache;
     BOOL _readOnly;
@@ -462,7 +425,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     _needsDataRefresh = NO;
     [_cache removeAllObjects];
     [_noAccessCache removeAllObjects];
-    if (_picking) [self setPicking:NO];
     [self reloadCurrentLevel];
     if (_searchQuery.length) [self runSearch];
 }
@@ -479,7 +441,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 }
 
 /// One compact capsule for the whole top bar, in the order: paste (only
-/// while something is staged), select, search, new folder, refresh.
+/// while something is staged), search, new folder, import.
 - (void)buildTopBar
 {
     UIButton *(^iconButton)(NSString *, NSString *, NSString *, SEL) =
@@ -499,18 +461,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     _pasteButton = iconButton(@"doc.on.clipboard", WQML(@"BROWSER_PASTE", @"粘贴"),
                               @"space.lens.paste", @selector(pasteStaged));
     _pasteButton.showsMenuAsPrimaryAction = NO;
-    _selectButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    _selectButton.translatesAutoresizingMaskIntoConstraints = NO;
-    [_selectButton setImage:[UIImage systemImageNamed:@"checkmark.circle"]
-                   forState:UIControlStateNormal];
-    _selectButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-    _selectButton.tintColor = WQMTheme.textPrimaryColor;
-    _selectButton.accessibilityLabel = WQML(@"LENS_SELECT", @"选择");
-    _selectButton.accessibilityIdentifier = @"space.lens.select";
-    [_selectButton addTarget:self action:@selector(togglePicking:)
-            forControlEvents:UIControlEventTouchUpInside];
-    [_selectButton.heightAnchor constraintEqualToConstant:40].active = YES;
-    [_selectButton.widthAnchor constraintGreaterThanOrEqualToConstant:32].active = YES;
     _searchButton = iconButton(@"magnifyingglass", WQML(@"LENS_SEARCH", @"搜索"),
                                @"space.lens.search", @selector(searchTapped:));
     // One tap, straight to naming the new folder; no menu in between.
@@ -520,7 +470,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
                                @"space.lens.import", @selector(importTapped:));
 
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[
-        _pasteButton, _selectButton, _searchButton, _newFolderButton, _importButton]];
+        _pasteButton, _searchButton, _newFolderButton, _importButton]];
     stack.axis = UILayoutConstraintAxisHorizontal;
     stack.alignment = UIStackViewAlignmentCenter;
     // Sort and bubble buttons are gone; the remaining buttons breathe.
@@ -547,20 +497,16 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         [[UIBarButtonItem alloc] initWithCustomView:_topBarCapsule];
 }
 
-/// Shows or hides each capsule button for the current state. While picking,
-/// only 完成 stays: searching mid-selection would change the rows
-/// under the selection.
+/// Shows or hides each capsule button for the current state.
 - (void)updateTopBar
 {
     if (!_topBarCapsule) return;
-    _pasteButton.hidden = _readOnly || _picking || !WQMFilePasteboard.shared.hasItems;
+    _pasteButton.hidden = _readOnly || !WQMFilePasteboard.shared.hasItems;
     _pasteButton.menu = [self pasteMenu];
-    _searchButton.hidden = _picking;
-    _newFolderButton.hidden = _readOnly || _picking;
+    _newFolderButton.hidden = _readOnly;
     _newFolderButton.enabled = ![self writeRefusedForPath:[self currentPath]];
-    _importButton.hidden = _readOnly || _picking;
+    _importButton.hidden = _readOnly;
     _importButton.enabled = ![self writeRefusedForPath:[self currentPath]];
-    [self updateFavoriteButton];
 }
 
 - (void)newFolderTapped:(id)sender
@@ -718,7 +664,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
                 self->_searchTruncated = truncated;
                 [self->_tableView reloadData];
                 [self updateSummary];
-                [self updateActionBar];
             });
         });
     });
@@ -785,7 +730,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     [WQMTheme configureNavigationBar:self.navigationController.navigationBar];
 
     [self buildTopBar];
-    _pickedPaths = [NSMutableSet new];
     self.navigationItem.hidesBackButton = YES;
     UIBarButtonItem *backItem = [[UIBarButtonItem alloc]
         initWithImage:[UIImage systemImageNamed:@"chevron.left"]
@@ -797,15 +741,13 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     self.navigationItem.leftBarButtonItem = backItem;
 
     // One scrolling path row: segments on a single line, scrolled to the
-    // last one, copy and favorite fixed at the right (Tina 2026-12-15).
+    // last one, copy fixed at the right (Tina 2026-12-15).
     _pathBar = [WQMPathBarView new];
     _crumbLevels = [NSMutableArray new];
     __weak typeof(self) weakSelf = self;
     _pathBar.segmentHandler = ^(NSInteger index) { [weakSelf crumbDisplayIndexTapped:index]; };
     _pathBar.copyHandler = ^{ [weakSelf copyCurrentPath]; };
-    _pathBar.favoriteHandler = ^{ [weakSelf favoriteCurrentPath]; };
     [_pathBar setCopyAccessibilityIdentifier:@"space.lens.copyPath"
-             favoriteAccessibilityIdentifier:@"space.lens.favorite"
                      locationSegmentIndex:-1];
 
     _backButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -850,45 +792,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     [pull addTarget:self action:@selector(refreshPulled:) forControlEvents:UIControlEventValueChanged];
     _tableView.refreshControl = pull;
 
-    _actionBar = [UIView new];
-    _actionBar.translatesAutoresizingMaskIntoConstraints = NO;
-    _actionBar.backgroundColor = WQMTheme.raisedSurfaceColor;
-    _actionBar.layer.cornerRadius = 18;
-    _actionBar.layer.cornerCurve = kCACornerCurveContinuous;
-    _actionBar.hidden = YES;
-
-    _actionLabel = [UILabel new];
-    _actionLabel.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
-    _actionLabel.textColor = WQMTheme.textSecondaryColor;
-
-    _copyButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_copyButton setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
-    _copyButton.accessibilityLabel = WQML(@"BROWSER_COPY", @"复制");
-    _copyButton.accessibilityIdentifier = @"space.lens.copy";
-    [_copyButton addTarget:self action:@selector(copyPicked) forControlEvents:UIControlEventTouchUpInside];
-
-    _cutButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_cutButton setImage:[UIImage systemImageNamed:@"scissors"] forState:UIControlStateNormal];
-    _cutButton.accessibilityLabel = WQML(@"BROWSER_CUT", @"剪切");
-    _cutButton.accessibilityIdentifier = @"space.lens.cut";
-    [_cutButton addTarget:self action:@selector(cutPicked) forControlEvents:UIControlEventTouchUpInside];
-
-    _exportButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_exportButton setImage:[UIImage systemImageNamed:@"square.and.arrow.up"] forState:UIControlStateNormal];
-    _exportButton.accessibilityLabel = WQML(@"LENS_EXPORT", @"导出");
-    [_exportButton addTarget:self action:@selector(exportPicked) forControlEvents:UIControlEventTouchUpInside];
-
-    _deleteButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_deleteButton setImage:[UIImage systemImageNamed:@"trash"] forState:UIControlStateNormal];
-    _deleteButton.tintColor = WQMTheme.dangerColor;
-    _deleteButton.accessibilityLabel = WQML(@"LENS_DELETE", @"删除");
-    [_deleteButton addTarget:self action:@selector(deletePicked) forControlEvents:UIControlEventTouchUpInside];
-
-    _copyButton.enabled = NO;
-    _cutButton.enabled = NO;
-    _exportButton.enabled = NO;
-    _deleteButton.enabled = NO;
-
     _searchBar = [UISearchBar new];
     _searchBar.delegate = self;
     _searchBar.searchBarStyle = UISearchBarStyleMinimal;
@@ -923,18 +826,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     // No custom edge gesture: the system pop gesture takes the left edge
     // straight back to the previous page (see updateEdgeNavigation).
 
-    [self.view addSubview:_actionBar];
-    [_actionBar addSubview:_actionLabel];
-    [_actionBar addSubview:_copyButton];
-    if (!_readOnly) [_actionBar addSubview:_cutButton];
-    [_actionBar addSubview:_exportButton];
-    if (!_readOnly) [_actionBar addSubview:_deleteButton];
-    _actionLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    _copyButton.translatesAutoresizingMaskIntoConstraints = NO;
-    _cutButton.translatesAutoresizingMaskIntoConstraints = NO;
-    _exportButton.translatesAutoresizingMaskIntoConstraints = NO;
-    _deleteButton.translatesAutoresizingMaskIntoConstraints = NO;
-
     UILayoutGuide *guide = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
         [header.topAnchor constraintEqualToAnchor:guide.topAnchor constant:10],
@@ -951,43 +842,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         [_footnoteLabel.bottomAnchor constraintEqualToAnchor:guide.bottomAnchor constant:-8],
         [_loadingIndicator.centerXAnchor constraintEqualToAnchor:guide.centerXAnchor],
         [_loadingIndicator.centerYAnchor constraintEqualToAnchor:_tableView.centerYAnchor],
-
-        [_actionBar.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor constant:16],
-        [_actionBar.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor constant:-16],
-        [_actionBar.bottomAnchor constraintEqualToAnchor:guide.bottomAnchor constant:-8],
-        [_actionBar.heightAnchor constraintEqualToConstant:48],
-
-        [_actionLabel.leadingAnchor constraintEqualToAnchor:_actionBar.leadingAnchor constant:16],
-        [_actionLabel.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor],
-        [_actionLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_copyButton.leadingAnchor constant:-8],
-
-        [_copyButton.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor],
-        [_copyButton.widthAnchor constraintEqualToConstant:34],
-        [_copyButton.heightAnchor constraintEqualToConstant:34],
-
-        [_exportButton.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor],
-        [_exportButton.widthAnchor constraintEqualToConstant:34],
-        [_exportButton.heightAnchor constraintEqualToConstant:34],
     ]];
-    if (_readOnly) {
-        [NSLayoutConstraint activateConstraints:@[
-            [_copyButton.trailingAnchor constraintEqualToAnchor:_exportButton.leadingAnchor constant:-18],
-            [_exportButton.trailingAnchor constraintEqualToAnchor:_actionBar.trailingAnchor constant:-16],
-        ]];
-    } else {
-        [NSLayoutConstraint activateConstraints:@[
-            [_copyButton.trailingAnchor constraintEqualToAnchor:_cutButton.leadingAnchor constant:-18],
-            [_cutButton.trailingAnchor constraintEqualToAnchor:_exportButton.leadingAnchor constant:-18],
-            [_cutButton.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor],
-            [_cutButton.widthAnchor constraintEqualToConstant:34],
-            [_cutButton.heightAnchor constraintEqualToConstant:34],
-            [_exportButton.trailingAnchor constraintEqualToAnchor:_deleteButton.leadingAnchor constant:-18],
-            [_deleteButton.trailingAnchor constraintEqualToAnchor:_actionBar.trailingAnchor constant:-16],
-            [_deleteButton.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor],
-            [_deleteButton.widthAnchor constraintEqualToConstant:34],
-            [_deleteButton.heightAnchor constraintEqualToConstant:34],
-        ]];
-    }
 
     [self reloadCurrentLevel];
 }
@@ -1006,23 +861,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     UIPasteboard.generalPasteboard.string = path;
     [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
     [WQMAlertPresenter showToast:WQML(@"LENS_COPIED_PATH", @"已复制路径")];
-}
-
-- (void)updateFavoriteButton
-{
-    if (!_pathBar) return;
-    _pathBar.favoriteSelected = [WQMExtraTools isFavoritePath:self.currentPath];
-}
-
-- (void)favoriteCurrentPath
-{
-    NSString *path = self.currentPath;
-    if (!path.length) return;
-    BOOL now = [WQMExtraTools toggleFavoritePath:path];
-    [self updateFavoriteButton];
-    [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
-    [WQMAlertPresenter showToast:now ? WQML(@"FAVORITE_ADDED", @"已收藏")
-                                     : WQML(@"FAVORITE_REMOVED", @"已取消收藏")];
 }
 
 #pragma mark - Import
@@ -1151,10 +989,8 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         locationIndex = 0;
     }
     [_pathBar setCopyAccessibilityIdentifier:@"space.lens.copyPath"
-             favoriteAccessibilityIdentifier:@"space.lens.favorite"
                      locationSegmentIndex:locationIndex];
     [_pathBar setSegments:segments rootIsBold:rootIsBold];
-    [self updateFavoriteButton];
 }
 
 - (void)crumbDisplayIndexTapped:(NSInteger)index
@@ -1184,7 +1020,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         if (_browsingCache && _paths.count <= 1) {
             NSString *current = _titles.firstObject;
             NSString *other = [current isEqualToString:@"tmp"] ? @"Library/Caches" : @"tmp";
-            [self setPicking:NO];
             [_paths setArray:@[[_app.containerPath stringByAppendingPathComponent:other]]];
             [_titles setArray:@[other]];
             [self reloadCurrentLevel];
@@ -1197,9 +1032,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 - (void)jumpToLevel:(NSUInteger)level
 {
     if (level >= _paths.count || level == _paths.count - 1) return;
-    // Changing level leaves picking first: the selection belongs to
-    // the level it was made on and must not carry into another folder.
-    if (_picking) [self setPicking:NO];
     [self clearSearch];
     while (_paths.count > level + 1) {
         [_paths removeLastObject];
@@ -1220,7 +1052,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 
 - (void)goUp:(id)sender
 {
-    if (_picking) [self setPicking:NO];
     [self clearSearch];
     // Never step up into the hidden prefix: from the first shown level
     // (the container UUID) going up leaves the page.
@@ -1341,7 +1172,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         ? WQML(@"LENS_CANCELLED", @"已取消测量。")
         : WQML(@"LENS_UNREADABLE", @"无法读取这个目录。");
     _summaryLabel.text = @"";
-    [self updateActionBar];
 }
 
 - (void)applyChildren:(NSArray<NSDictionary<NSString *, id> *> *)children result:(WQMeasureResult)result
@@ -1363,7 +1193,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     _footnoteLabel.hidden = YES;
     [_tableView reloadData];
     [self updateSummary];
-    [self updateActionBar];
 }
 
 
@@ -1416,100 +1245,17 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     if (_searchQuery.length) [self runSearch];
 }
 
-#pragma mark - Picking
+#pragma mark - Delete
 
-- (void)togglePicking:(id)sender
+- (void)confirmDeletionOfChildren:(NSArray<NSDictionary<NSString *, id> *> *)children
 {
-    [self setPicking:!_picking];
-}
-
-- (void)setPicking:(BOOL)picking
-{
-    _picking = picking;
-    if (!picking) [_pickedPaths removeAllObjects];
-    [_selectButton setTitle:picking ? WQML(@"LENS_DONE", @"完成") : nil
-                   forState:UIControlStateNormal];
-    [_selectButton setImage:picking ? nil : [UIImage systemImageNamed:@"checkmark.circle"]
-                   forState:UIControlStateNormal];
-    _selectButton.accessibilityLabel = picking ? WQML(@"LENS_DONE", @"完成")
-                                               : WQML(@"LENS_SELECT", @"选择");
-    // The query must not change under a selection.
-    _searchBar.userInteractionEnabled = !picking;
-    _tableView.contentInset = UIEdgeInsetsMake(12, 0, picking ? 64 : 12, 0);
-    [self updateTopBar];
-    _tableView.refreshControl.enabled = !picking;
-    [self updateActionBar];
-    [_tableView reloadData];
-}
-
-- (NSArray<NSDictionary<NSString *, id> *> *)pickedChildren
-{
-    NSMutableArray<NSDictionary<NSString *, id> *> *picked = [NSMutableArray new];
-    for (NSDictionary<NSString *, id> *child in [self rows]) {
-        if ([_pickedPaths containsObject:[self pathForChild:child]]) {
-            [picked addObject:child];
-        }
-    }
-    return picked;
-}
-
-- (void)updateActionBar
-{
-    _actionBar.hidden = !_picking;
-    NSArray<NSDictionary<NSString *, id> *> *picked = [self pickedChildren];
-    unsigned long long bytes = 0;
-    for (NSDictionary *child in picked) bytes += [child[WQChildBytesKey] unsignedLongLongValue];
-    _actionLabel.text = picked.count
-        ? [NSString stringWithFormat:WQML(@"LENS_SELECTED", @"已选 %lu 项 · %@"),
-           (unsigned long)picked.count, WQMFormatBytes(bytes)]
-        : WQML(@"LENS_NOTHING_SELECTED", @"请先选择项目。");
-    _copyButton.enabled = picked.count > 0;
-    _cutButton.enabled = picked.count > 0 && ![self writeRefusedForPath:[self currentPath]];
-    _exportButton.enabled = picked.count > 0;
-    _deleteButton.enabled = picked.count > 0;
-}
-
-#pragma mark - Export and delete
-
-- (void)exportPicked
-{
-    NSArray<NSDictionary<NSString *, id> *> *picked = [self pickedChildren];
-    if (!picked.count) return;
-    NSMutableArray<NSString *> *paths = [NSMutableArray new];
-    unsigned long long bytes = 0;
-    for (NSDictionary<NSString *, id> *child in picked) {
-        NSString *name = child[WQChildNameKey];
-        if (!name.length) continue;
-        [paths addObject:[self pathForChild:child]];
-        bytes += [child[WQChildBytesKey] unsignedLongLongValue];
-    }
-    if (!paths.count) return;
-    WQMOperationRecord *record = [WQMOperationStore beginOperation:WQMOperationKindExport
-                                                 bundleIdentifier:_app.bundleIdentifier ?: @""];
-    [WQMOperationStore updateRecord:record];
-    // Export to the Files app, not the share sheet: the share sheet
-    // cannot read another app's container and comes up blank.
-    [WQMFileExport exportPaths:paths from:self completion:^(BOOL exported, NSUInteger count) {
-        record.status = exported ? WQMOperationStatusSuccess
-                        : count ? WQMOperationStatusCancelled : WQMOperationStatusFailure;
-        [WQMOperationStore updateRecord:record];
-    }];
-}
-
-- (void)deletePicked
-{
-    [self confirmDeletionOfChildren:[self pickedChildren]];
-}
-
-- (void)confirmDeletionOfChildren:(NSArray<NSDictionary<NSString *, id> *> *)picked
-{
-    if (!picked.count) return;
+    if (!children.count) return;
     // Search rows can live in different folders below this one; the bin
     // captures items per level, so group by each item's own parent.
     NSMutableDictionary<NSString *, NSMutableArray<NSDictionary<NSString *, id> *> *> *byParent =
         [NSMutableDictionary new];
     NSMutableArray<NSString *> *parents = [NSMutableArray new];
-    for (NSDictionary<NSString *, id> *child in picked) {
+    for (NSDictionary<NSString *, id> *child in children) {
         NSString *parent = [self pathForChild:child].stringByDeletingLastPathComponent;
         if (!parent.length) continue;
         if (!byParent[parent]) {
@@ -1651,7 +1397,6 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
     WQMOperationRecord *record = [WQMOperationStore beginOperation:WQMOperationKindDeleteFiles
                                                  bundleIdentifier:_app.bundleIdentifier ?: @""];
     [WQMOperationStore updateRecord:record];
-    [self setPicking:NO];
 
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -1751,7 +1496,6 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
 {
     NSString *relative = child[@"WQMRelativePath"] ?: child[WQChildNameKey];
     if (!relative.length) return;
-    if (_picking) [self setPicking:NO];
     [self clearSearch];
     NSString *current = [self currentPath];
     for (NSString *component in relative.pathComponents) {
@@ -1830,18 +1574,6 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
             [self promptRenamePath:path name:name];
         }]];
     }
-    BOOL favorite = [WQMExtraTools isFavoritePath:path];
-    [actions addObject:[UIAction
-        actionWithTitle:favorite ? WQML(@"FAVORITE_REMOVE", @"取消收藏")
-                                 : WQML(@"FAVORITE_ADD", @"收藏到常用路径")
-                  image:[UIImage systemImageNamed:favorite ? @"star.fill" : @"star"]
-             identifier:nil
-                handler:^(__unused UIAction *action) {
-        BOOL now = [WQMExtraTools toggleFavoritePath:path];
-        [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
-        [WQMAlertPresenter showToast:now ? WQML(@"FAVORITE_ADDED", @"已收藏")
-                                         : WQML(@"FAVORITE_REMOVED", @"已取消收藏")];
-    }]];
     if (!_readOnly && !directory && [WQMExtraTools isZipPath:path]) {
         [actions addObject:[UIAction
             actionWithTitle:WQML(@"ZIP_EXTRACT", @"解压到当前文件夹")
@@ -1889,9 +1621,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
     // disabled; copying the path still works. |= keeps Delete red.
     if (noAccess) {
         for (UIAction *action in actions) {
-            if (action != copyPathAction &&
-                ![action.title isEqualToString:WQML(@"FAVORITE_ADD", @"收藏到常用路径")] &&
-                ![action.title isEqualToString:WQML(@"FAVORITE_REMOVE", @"取消收藏")]) {
+            if (action != copyPathAction) {
                 action.attributes |= UIMenuElementAttributesDisabled;
             }
         }
@@ -1919,22 +1649,6 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
     [WQMAlertPresenter showToast:move ? WQML(@"BROWSER_CUT_DONE", @"已剪切")
                                       : WQML(@"BROWSER_COPIED", @"已复制")];
     [self updateTopBar];
-}
-
-- (void)copyPicked { [self stagePickedMove:NO]; }
-- (void)cutPicked { [self stagePickedMove:YES]; }
-
-- (void)stagePickedMove:(BOOL)move
-{
-    NSArray<NSDictionary<NSString *, id> *> *picked = [self pickedChildren];
-    if (!picked.count) return;
-    NSMutableArray<NSString *> *paths = [NSMutableArray array];
-    for (NSDictionary<NSString *, id> *child in picked) {
-        NSString *name = child[WQChildNameKey];
-        if (name.length) [paths addObject:[self pathForChild:child]];
-    }
-    [self setPicking:NO];
-    [self stagePaths:paths move:move];
 }
 
 /// Long-press menu of the paste button: paste, and clearing the staged
@@ -2165,8 +1879,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
         trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
 {
-    // Selected rows already have the action bar; a swipe there would be ambiguous.
-    if (_picking || _loading) return nil;
+    if (_loading) return nil;
     NSArray<NSDictionary<NSString *, id> *> *rows = [self rows];
     if ((NSUInteger)indexPath.row >= rows.count) return nil;
     NSDictionary *child = rows[(NSUInteger)indexPath.row];
@@ -2212,18 +1925,12 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
     return config;
 }
 
-- (void)tapHaptic
-{
-    [WQMTheme impactHaptic:UIImpactFeedbackStyleLight];
-}
-
 #pragma mark - Table
 
 - (UIContextMenuConfiguration *)tableView:(UITableView *)tableView
     contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
                                         point:(CGPoint)point
 {
-    if (_picking) return nil;
     NSArray<NSDictionary<NSString *, id> *> *rows = [self rows];
     if ((NSUInteger)indexPath.row >= rows.count) return nil;
     NSDictionary<NSString *, id> *child = rows[(NSUInteger)indexPath.row];
@@ -2267,7 +1974,6 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
         : [_readOnlyCache[[self currentPath]] containsObject:child[WQChildNameKey]];
     [cell configureTitle:child[WQChildNameKey] subtitle:subtitle
                directory:directory noAccess:noAccess readOnly:readOnly];
-    [cell setPicking:_picking picked:[_pickedPaths containsObject:[self pathForChild:child]]];
     return cell;
 }
 
@@ -2278,18 +1984,6 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
     NSArray<NSDictionary<NSString *, id> *> *rows = [self rows];
     if ((NSUInteger)indexPath.row >= rows.count) return;
     NSDictionary *child = rows[(NSUInteger)indexPath.row];
-    if (_picking) {
-        NSString *path = [self pathForChild:child];
-        if ([_pickedPaths containsObject:path]) {
-            [_pickedPaths removeObject:path];
-        } else {
-            [_pickedPaths addObject:path];
-        }
-        [tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
-        [self tapHaptic];
-        [self updateActionBar];
-        return;
-    }
     NSString *name = child[WQChildNameKey];
     // An entry without a name cannot be opened or appended to the path stack.
     if (!name.length) return;

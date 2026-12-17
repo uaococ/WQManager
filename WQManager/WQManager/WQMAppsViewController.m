@@ -4,8 +4,6 @@
 #import "WQMBackupSelectionViewController.h"
 #import "WQMFilesViewController.h"
 #import "WQMFileAuditViewController.h"
-#import "WQMGlobalFileSearchViewController.h"
-#import "WQMGoToPathViewController.h"
 #import "WQMContainersViewController.h"
 #import "WQMSystemGroupViewController.h"
 #import "WQMToolsViewController.h"
@@ -13,7 +11,6 @@
 #import "WQMAppModel.h"
 #import "WQMAppScanner.h"
 #import "WQMAccessViewController.h"
-#import "WQMFilePreviewViewController.h"
 #import "WQMAppCache.h"
 #import "WQMScanHistory.h"
 #import "WQMOperationStore.h"
@@ -139,10 +136,7 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
     [self installNavigationBar];
     [_summaryView.changeButton addTarget:self action:@selector(showStorageChanges) forControlEvents:UIControlEventTouchUpInside];
     [_summaryView.systemGroupTile addTarget:self action:@selector(showSystemGroup) forControlEvents:UIControlEventTouchUpInside];
-    [_summaryView.favoritesTile addTarget:self action:@selector(showFavorites) forControlEvents:UIControlEventTouchUpInside];
     [_summaryView.appSharedTile addTarget:self action:@selector(showContainers) forControlEvents:UIControlEventTouchUpInside];
-    [_summaryView.goToPathTile addTarget:self action:@selector(showGoToPath) forControlEvents:UIControlEventTouchUpInside];
-    [_summaryView.searchFilesTile addTarget:self action:@selector(showGlobalSearch) forControlEvents:UIControlEventTouchUpInside];
     [_summaryView.batchBackupTile addTarget:self action:@selector(showBackupQueue) forControlEvents:UIControlEventTouchUpInside];
     [_summaryView.usedButton addTarget:self action:@selector(showFileAudit) forControlEvents:UIControlEventTouchUpInside];
     _summaryView.continuousScanMotion = YES;
@@ -813,102 +807,6 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
     });
 }
 
-/// "前往路径": its own page (suggestions + recent paths), pushed like
-/// Find Files; opening routes back through openPath: below.
-- (void)showGoToPath
-{
-    __weak typeof(self) weakSelf = self;
-    WQMGoToPathViewController *page = [[WQMGoToPathViewController alloc]
-        initWithOpenPath:^(NSString *path) { [weakSelf openPath:path]; }];
-    [self.navigationController pushViewController:page animated:YES];
-}
-
-- (void)presentGoToPathMessage:(NSString *)title body:(NSString *)body
-{
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
-                                                                     message:body
-                                                              preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:WQML(@"OK", @"确定")
-                                              style:UIAlertActionStyleDefault handler:nil]];
-    UIViewController *top = self.navigationController.topViewController ?: self;
-    [top presentViewController:alert animated:YES completion:nil];
-}
-
-- (void)openPath:(NSString *)rawPath
-{
-    NSString *path = [rawPath stringByTrimmingCharactersInSet:
-        NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if ([path hasPrefix:@"file://"]) path = [NSURL URLWithString:path].path ?: path;
-    path = path.stringByExpandingTildeInPath;
-    if (path.length && ![path hasPrefix:@"/"]) path = [@"/" stringByAppendingString:path];
-    path = path.stringByStandardizingPath;
-    if (!path.length) {
-        [self presentGoToPathMessage:WQML(@"GO_TO_PATH", @"前往路径")
-                                body:WQML(@"GO_TO_PATH_PROMPT", @"输入要打开的完整路径。")];
-        return;
-    }
-    // Probe with the same grant the browser uses, off the main thread: a path
-    // that is not there, or a folder that cannot be listed, says so instead of
-    // opening an empty page. The borrow is given back either way; the browser
-    // takes its own grant when it opens.
-    __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        BOOL borrowed = wq_grant_acquire(path);
-        struct stat st;
-        BOOL exists = wq_stat(path, &st);
-        BOOL isDirectory = exists && S_ISDIR(st.st_mode);
-        NSString *listError = nil;
-        BOOL readable = !isDirectory || wq_list(path, &listError) != nil;
-        NSString *hint = readable ? nil : wq_permission_hint(path, NO);
-        if (borrowed) wq_grant_release(path);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            __strong typeof(weakSelf) self = weakSelf;
-            UIViewController *top = self.navigationController.topViewController;
-            if (!self || (top != self && ![top isKindOfClass:WQMGoToPathViewController.class])) return;
-            if (!exists) {
-                [self presentGoToPathMessage:WQML(@"GO_TO_PATH_NOT_FOUND", @"路径不存在") body:path];
-                return;
-            }
-            if (!readable) {
-                [self presentGoToPathMessage:WQML(@"GO_TO_PATH_UNREADABLE", @"无法读取这个路径")
-                                        body:hint.length ? hint : (listError.length ? listError : path)];
-                return;
-            }
-            NSString *name = path.lastPathComponent;
-            if (isDirectory) {
-                // The same file browser as from an app's detail page. When
-                // the path sits inside a known app container, open it as
-                // that app so title, breadcrumb and trash behave the same;
-                // any other path browses standalone by its real segments.
-                WQMAppModel *owner = nil;
-                for (WQMAppModel *app in self->_apps) {
-                    NSString *container = app.containerPath;
-                    if (!container.length) continue;
-                    if ([path isEqualToString:container] ||
-                        [path hasPrefix:[container stringByAppendingString:@"/"]]) {
-                        if (!owner || container.length > owner.containerPath.length) owner = app;
-                    }
-                }
-                WQMSpaceLensViewController *browser;
-                if (owner) {
-                    NSString *relative = [path isEqualToString:owner.containerPath] ? @""
-                        : [path substringFromIndex:owner.containerPath.length + 1];
-                    browser = relative.length
-                        ? [[WQMSpaceLensViewController alloc] initWithApp:owner relativePath:relative]
-                        : [[WQMSpaceLensViewController alloc] initWithApp:owner];
-                } else {
-                    browser = [[WQMSpaceLensViewController alloc]
-                        initWithPath:path title:name.length ? name : path];
-                }
-                [self.navigationController pushViewController:browser animated:YES];
-            } else {
-                [self.navigationController pushViewController:
-                    [[WQMFilePreviewViewController alloc] initWithFilePath:path name:name] animated:YES];
-            }
-        });
-    });
-}
-
 - (void)updateRecentGrowthForApps:(NSArray<WQMAppModel *> *)apps
 {
     NSUInteger generation = ++_growthGeneration;
@@ -1191,7 +1089,6 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
             case WQMToolRecentGrowth: [self openRecentGrowth]; break;
             case WQMToolStorageChanges: [self showStorageChanges]; break;
             case WQMToolLargeFiles: [self showFileAudit]; break;
-            case WQMToolSearchFiles: [self showGlobalSearch]; break;
             case WQMToolBatchBackup: [self showBackupQueue]; break;
             case WQMToolSharedData: [self showContainers]; break;
         }
@@ -1211,19 +1108,9 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
     [self.navigationController pushViewController:[[WQMFileAuditViewController alloc] initWithApps:_apps] animated:YES];
 }
 
-- (void)showGlobalSearch
-{
-    [self.navigationController pushViewController:[[WQMGlobalFileSearchViewController alloc] initWithApps:_apps] animated:YES];
-}
-
 - (void)showSystemGroup
 {
     [self.navigationController pushViewController:[[WQMSystemGroupViewController alloc] initSystemGroup] animated:YES];
-}
-
-- (void)showFavorites
-{
-    [self.navigationController pushViewController:[WQMFavoritesViewController new] animated:YES];
 }
 
 - (void)showContainers

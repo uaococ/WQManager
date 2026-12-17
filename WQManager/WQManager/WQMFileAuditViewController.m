@@ -73,7 +73,6 @@ static const NSUInteger WQMLargeFileLimit = 50;
 /// measures unambiguously.
 @interface WQMAuditFileCell : UITableViewCell
 - (void)configureWithFile:(WQMAuditFile *)file noAccess:(BOOL)noAccess readOnly:(BOOL)readOnly;
-- (void)setPicking:(BOOL)picking picked:(BOOL)picked;
 @end
 
 @implementation WQMAuditFileCell {
@@ -81,7 +80,6 @@ static const NSUInteger WQMLargeFileLimit = 50;
     UIImageView *_iconView;
     UILabel *_nameLabel;
     UILabel *_detailLabel;
-    UIImageView *_checkView;
     UILabel *_sizeLabel;
 }
 
@@ -126,17 +124,6 @@ static const NSUInteger WQMLargeFileLimit = 50;
         [texts setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
                                                forAxis:UILayoutConstraintAxisHorizontal];
 
-
-        _checkView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"circle"]];
-        _checkView.tintColor = WQMTheme.textSecondaryColor;
-        _checkView.contentMode = UIViewContentModeScaleAspectFit;
-        _checkView.translatesAutoresizingMaskIntoConstraints = NO;
-        _checkView.hidden = YES;
-        [_checkView setContentHuggingPriority:UILayoutPriorityRequired
-                                      forAxis:UILayoutConstraintAxisHorizontal];
-        [_checkView setContentCompressionResistancePriority:UILayoutPriorityRequired
-                                                    forAxis:UILayoutConstraintAxisHorizontal];
-
         _sizeLabel = WQMMakeLabel(WQMMotionTabularFont(WQMScaledFont(14, UIFontWeightBold, UIFontTextStyleSubheadline, 24)),
                                   UIColor.labelColor, 1);
         [_sizeLabel setContentHuggingPriority:UILayoutPriorityRequired
@@ -145,7 +132,7 @@ static const NSUInteger WQMLargeFileLimit = 50;
                                                     forAxis:UILayoutConstraintAxisHorizontal];
 
         UIStackView *row = [[UIStackView alloc]
-            initWithArrangedSubviews:@[_iconView, texts, _checkView, _sizeLabel]];
+            initWithArrangedSubviews:@[_iconView, texts, _sizeLabel]];
         row.axis = UILayoutConstraintAxisHorizontal;
         row.alignment = UIStackViewAlignmentCenter;
         row.spacing = 12;
@@ -165,8 +152,6 @@ static const NSUInteger WQMLargeFileLimit = 50;
             [row.trailingAnchor constraintEqualToAnchor:_card.trailingAnchor constant:-20],
             [_iconView.widthAnchor constraintEqualToConstant:24],
             [_iconView.heightAnchor constraintEqualToConstant:24],
-            [_checkView.widthAnchor constraintEqualToConstant:22],
-            [_checkView.heightAnchor constraintEqualToConstant:22],
         ]];
         self.isAccessibilityElement = YES;
         self.accessibilityTraits = UIAccessibilityTraitButton;
@@ -193,13 +178,6 @@ static const NSUInteger WQMLargeFileLimit = 50;
     self.accessibilityValue = [NSString stringWithFormat:@"%@，%@",
                                _sizeLabel.text, folderLine];
     [self setNeedsLayout];
-}
-
-- (void)setPicking:(BOOL)picking picked:(BOOL)picked
-{
-    _checkView.hidden = !picking;
-    _checkView.image = [UIImage systemImageNamed:picked ? @"checkmark.circle.fill" : @"circle"];
-    _checkView.tintColor = picked ? WQMTheme.accentColor : WQMTheme.textSecondaryColor;
 }
 
 - (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated
@@ -293,20 +271,6 @@ static const NSUInteger WQMLargeFileLimit = 50;
     BOOL _needsRescan;
     BOOL _entered;
     NSUInteger _generation;
-    /// Multi-select, like the file browser: 选择 top right, a bottom bar
-    /// with copy / cut / export / delete. Picked items are stored by
-    /// full path, never by row, so a changed list cannot retarget them;
-    /// a rescan still leaves picking first.
-    BOOL _picking;
-    NSMutableSet<NSString *> *_pickedPaths;
-    UIButton *_selectButton;
-    UIView *_actionBar;
-    NSLayoutConstraint *_actionBarBottom;
-    UILabel *_actionLabel;
-    UIButton *_copyButton;
-    UIButton *_cutButton;
-    UIButton *_exportButton;
-    UIButton *_deleteButton;
     WQMAuditFileDeleter *_deleter;
     NSSet<NSString *> *_readOnlyPaths;
 }
@@ -342,212 +306,7 @@ static const NSUInteger WQMLargeFileLimit = 50;
     self.refreshControl = [UIRefreshControl new];
     [WQMTheme styleRefreshControl:self.refreshControl];
     [self.refreshControl addTarget:self action:@selector(loadAudit) forControlEvents:UIControlEventValueChanged];
-    _pickedPaths = [NSMutableSet new];
-    // Same checkmark button as the file browser's multi-select, turning
-    // into 完成 while picking; never the 选择 text.
-    _selectButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    _selectButton.translatesAutoresizingMaskIntoConstraints = NO;
-    [_selectButton setImage:[UIImage systemImageNamed:@"checkmark.circle"]
-                   forState:UIControlStateNormal];
-    _selectButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-    _selectButton.tintColor = WQMTheme.textPrimaryColor;
-    _selectButton.accessibilityLabel = WQML(@"LENS_SELECT", @"选择");
-    _selectButton.accessibilityIdentifier = @"audit.large.select";
-    [_selectButton addTarget:self action:@selector(togglePicking)
-            forControlEvents:UIControlEventTouchUpInside];
-    [_selectButton.heightAnchor constraintEqualToConstant:40].active = YES;
-    [_selectButton.widthAnchor constraintGreaterThanOrEqualToConstant:32].active = YES;
-    self.navigationItem.rightBarButtonItem =
-        [[UIBarButtonItem alloc] initWithCustomView:_selectButton];
-    [self buildActionBar];
     [self loadAudit];
-}
-
-- (void)viewSafeAreaInsetsDidChange
-{
-    [super viewSafeAreaInsetsDidChange];
-    [self updateActionBarPosition];
-}
-
-/// The table frame runs under the floating tab bar, so the bar sits
-/// above the safe area's bottom edge, like the file browser's bar
-/// (safeArea bottom - 8), never at the table frame's bottom.
-- (void)updateActionBarPosition
-{
-    _actionBarBottom.constant = -(self.tableView.safeAreaInsets.bottom + 8);
-}
-
-- (void)viewDidLayoutSubviews
-{
-    [super viewDidLayoutSubviews];
-    if (_actionBar && !_actionBar.hidden &&
-        self.tableView.subviews.lastObject != _actionBar) {
-        [self.tableView bringSubviewToFront:_actionBar];
-    }
-}
-
-/// The multi-select bar, like the file browser's: 已选 N 项 · 大小 on the
-/// left, copy / cut / export / delete on the right. Pinned to the table's
-/// frame guide so it stays put while the list scrolls under it.
-- (void)buildActionBar
-{
-    _actionBar = [UIView new];
-    _actionBar.translatesAutoresizingMaskIntoConstraints = NO;
-    _actionBar.backgroundColor = WQMTheme.raisedSurfaceColor;
-    _actionBar.layer.cornerRadius = 18;
-    _actionBar.layer.cornerCurve = kCACornerCurveContinuous;
-    _actionBar.hidden = YES;
-
-    _actionLabel = [UILabel new];
-    _actionLabel.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
-    _actionLabel.textColor = WQMTheme.textSecondaryColor;
-    _actionLabel.translatesAutoresizingMaskIntoConstraints = NO;
-
-    _copyButton = [self actionBarButton:@"doc.on.doc" label:WQML(@"BROWSER_COPY", @"复制")
-                                 action:@selector(copyPicked)];
-    _cutButton = [self actionBarButton:@"scissors" label:WQML(@"BROWSER_CUT", @"剪切")
-                                action:@selector(cutPicked)];
-    _exportButton = [self actionBarButton:@"square.and.arrow.up" label:WQML(@"LENS_EXPORT", @"导出")
-                                   action:@selector(exportPicked)];
-    _deleteButton = [self actionBarButton:@"trash" label:WQML(@"LENS_DELETE", @"删除")
-                                   action:@selector(deletePicked)];
-    _deleteButton.tintColor = WQMTheme.dangerColor;
-
-    [self.tableView addSubview:_actionBar];
-    [_actionBar addSubview:_actionLabel];
-    [_actionBar addSubview:_copyButton];
-    [_actionBar addSubview:_cutButton];
-    [_actionBar addSubview:_exportButton];
-    [_actionBar addSubview:_deleteButton];
-    UILayoutGuide *frame = self.tableView.frameLayoutGuide;
-    _actionBarBottom = [_actionBar.bottomAnchor constraintEqualToAnchor:frame.bottomAnchor
-                                                                constant:-8];
-    [NSLayoutConstraint activateConstraints:@[
-        [_actionBar.leadingAnchor constraintEqualToAnchor:frame.leadingAnchor constant:16],
-        [_actionBar.trailingAnchor constraintEqualToAnchor:frame.trailingAnchor constant:-16],
-        _actionBarBottom,
-        [_actionBar.heightAnchor constraintEqualToConstant:48],
-
-        [_actionLabel.leadingAnchor constraintEqualToAnchor:_actionBar.leadingAnchor constant:16],
-        [_actionLabel.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor],
-        [_actionLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_copyButton.leadingAnchor constant:-8],
-
-        [_copyButton.trailingAnchor constraintEqualToAnchor:_cutButton.leadingAnchor constant:-18],
-        [_copyButton.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor],
-        [_copyButton.widthAnchor constraintEqualToConstant:34],
-        [_copyButton.heightAnchor constraintEqualToConstant:34],
-
-        [_cutButton.trailingAnchor constraintEqualToAnchor:_exportButton.leadingAnchor constant:-18],
-        [_cutButton.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor],
-        [_cutButton.widthAnchor constraintEqualToConstant:34],
-        [_cutButton.heightAnchor constraintEqualToConstant:34],
-
-        [_exportButton.trailingAnchor constraintEqualToAnchor:_deleteButton.leadingAnchor constant:-18],
-        [_exportButton.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor],
-        [_exportButton.widthAnchor constraintEqualToConstant:34],
-        [_exportButton.heightAnchor constraintEqualToConstant:34],
-
-        [_deleteButton.trailingAnchor constraintEqualToAnchor:_actionBar.trailingAnchor constant:-16],
-        [_deleteButton.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor],
-        [_deleteButton.widthAnchor constraintEqualToConstant:34],
-        [_deleteButton.heightAnchor constraintEqualToConstant:34],
-    ]];
-    [self updateActionBarPosition];
-    [self updateActionBar];
-}
-
-- (UIButton *)actionBarButton:(NSString *)symbol label:(NSString *)label action:(SEL)action
-{
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
-    button.accessibilityLabel = label;
-    button.translatesAutoresizingMaskIntoConstraints = NO;
-    button.enabled = NO;
-    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    return button;
-}
-
-- (void)togglePicking
-{
-    [self setPicking:!_picking];
-}
-
-- (void)setPicking:(BOOL)picking
-{
-    _picking = picking;
-    if (!picking) [_pickedPaths removeAllObjects];
-    [_selectButton setTitle:picking ? WQML(@"LENS_DONE", @"完成") : nil
-                   forState:UIControlStateNormal];
-    [_selectButton setImage:picking ? nil : [UIImage systemImageNamed:@"checkmark.circle"]
-                   forState:UIControlStateNormal];
-    _selectButton.accessibilityLabel = picking ? WQML(@"LENS_DONE", @"完成")
-                                               : WQML(@"LENS_SELECT", @"选择");
-    self.refreshControl.enabled = !picking;
-    self.tableView.contentInset = UIEdgeInsetsMake(12, 0, picking ? 64 : 24, 0);
-    [self updateActionBar];
-    [self.tableView reloadData];
-}
-
-- (NSArray<WQMAuditFile *> *)pickedFiles
-{
-    NSMutableArray<WQMAuditFile *> *picked = [NSMutableArray new];
-    for (WQMAuditFile *file in _largeFiles) {
-        if ([_pickedPaths containsObject:file.absolutePath]) [picked addObject:file];
-    }
-    return picked;
-}
-
-- (void)updateActionBar
-{
-    _actionBar.hidden = !_picking;
-    NSArray<WQMAuditFile *> *picked = [self pickedFiles];
-    unsigned long long bytes = 0;
-    BOOL cuttable = picked.count > 0;
-    for (WQMAuditFile *file in picked) {
-        bytes += file.bytes;
-        if ([WQMFileOperationMenu writeRefusedForPath:file.absolutePath.stringByDeletingLastPathComponent]) {
-            cuttable = NO;
-        }
-    }
-    _actionLabel.text = picked.count
-        ? [NSString stringWithFormat:WQML(@"LENS_SELECTED", @"已选 %lu 项 · %@"),
-           (unsigned long)picked.count, WQMFormatBytes(bytes)]
-        : WQML(@"LENS_NOTHING_SELECTED", @"请先选择项目。");
-    _copyButton.enabled = picked.count > 0;
-    _cutButton.enabled = cuttable;
-    _exportButton.enabled = picked.count > 0;
-    _deleteButton.enabled = picked.count > 0;
-}
-
-- (void)stagePickedMove:(BOOL)move
-{
-    NSArray<WQMAuditFile *> *picked = [self pickedFiles];
-    if (!picked.count) return;
-    NSMutableArray<NSString *> *paths = [NSMutableArray new];
-    for (WQMAuditFile *file in picked) [paths addObject:file.absolutePath];
-    [self setPicking:NO];
-    [WQMFilePasteboard.shared stagePaths:paths move:move];
-    [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
-    [WQMAlertPresenter showToast:move ? WQML(@"BROWSER_CUT_DONE", @"已剪切")
-                                      : WQML(@"BROWSER_COPIED", @"已复制")];
-}
-
-- (void)copyPicked { [self stagePickedMove:NO]; }
-- (void)cutPicked { [self stagePickedMove:YES]; }
-
-- (void)exportPicked
-{
-    NSArray<WQMAuditFile *> *picked = [self pickedFiles];
-    if (!picked.count) return;
-    NSMutableArray<NSString *> *paths = [NSMutableArray new];
-    for (WQMAuditFile *file in picked) [paths addObject:file.absolutePath];
-    [self setPicking:NO];
-    [WQMFileExport exportPaths:paths from:self completion:nil];
-}
-
-- (void)deletePicked
-{
-    [self deleteFiles:[self pickedFiles]];
 }
 
 - (void)dealloc
@@ -591,7 +350,6 @@ static const NSUInteger WQMLargeFileLimit = 50;
 - (void)loadAudit
 {
     if (_loading) { [self.refreshControl endRefreshing]; return; }
-    if (_picking) [self setPicking:NO];
     WQMFileCatalogCancellation *cancellation = [WQMFileCatalogCancellation new];
     if (![WQMLongOperationBanner startOperationWithTitle:WQML(@"AUDIT_SCANNING", @"正在扫描可访问的 App…")
         status:nil cancelHandler:^{ [cancellation cancel]; }]) {
@@ -760,7 +518,6 @@ static const NSUInteger WQMLargeFileLimit = 50;
     [cell configureWithFile:file
                    noAccess:[_noAccessPaths containsObject:file.absolutePath]
                    readOnly:[_readOnlyPaths containsObject:file.absolutePath]];
-    [cell setPicking:_picking picked:[_pickedPaths containsObject:file.absolutePath]];
     return cell;
 }
 
@@ -770,17 +527,6 @@ static const NSUInteger WQMLargeFileLimit = 50;
     if ([self showsEmpty] || indexPath.row == 0) return;
     NSUInteger index = (NSUInteger)indexPath.row - 1;
     if (index >= _largeFiles.count) return;
-    if (_picking) {
-        NSString *path = _largeFiles[index].absolutePath;
-        if ([_pickedPaths containsObject:path]) {
-            [_pickedPaths removeObject:path];
-        } else {
-            [_pickedPaths addObject:path];
-        }
-        [tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
-        [self updateActionBar];
-        return;
-    }
     // One tap goes straight to the folder holding the file; no sheet in
     // between, same as Find Files.
     WQMAuditFile *file = _largeFiles[index];
@@ -803,7 +549,7 @@ static const NSUInteger WQMLargeFileLimit = 50;
     contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
                                         point:(CGPoint)point
 {
-    if (_picking || [self showsEmpty] || indexPath.row == 0) return nil;
+    if ([self showsEmpty] || indexPath.row == 0) return nil;
     NSUInteger index = (NSUInteger)indexPath.row - 1;
     if (index >= _largeFiles.count) return nil;
     WQMAuditFile *file = _largeFiles[index];
@@ -985,7 +731,6 @@ static const NSUInteger WQMLargeFileLimit = 50;
             }
             self->_largeFiles = kept;
         }
-        if (self->_picking) [self setPicking:NO];
         [self.tableView reloadData];
     }];
 }

@@ -9,23 +9,18 @@
 #import "WQMExtraTools.h"
 #import "WQAccess.h"
 #import "WQMAlertPresenter.h"
-#import "WQMCardListCell.h"
-#import "WQLaunchServices.h"
 #import "WQMAppModel.h"
-#import "WQMFilePreviewViewController.h"
 #import "WQMFileAccessMark.h"
 #import "WQMLanguageManager.h"
 #import "WQMCacheService.h"
 #import "WQMOperationStore.h"
 #import "WQMSafetyPolicy.h"
-#import "WQMSpaceLensViewController.h"
 #import "WQMTheme.h"
 #import <dlfcn.h>
 #import <sys/stat.h>
 #include <unistd.h>
 #import <zlib.h>
 
-static NSString *const kWQMFavoritesKey = @"WQMFavoritePaths";
 static NSString *const kWQMTokensKey = @"WQMSandboxTokens";
 static NSString *const kWQMTokenRootsKey = @"WQMSandboxTokenRoots";
 
@@ -168,41 +163,6 @@ BOOL wqm_token_covers_path(NSString *path)
 }
 
 @implementation WQMExtraTools
-
-#pragma mark Favorites
-
-+ (NSArray<NSString *> *)favoritePaths
-{
-    return [NSUserDefaults.standardUserDefaults stringArrayForKey:kWQMFavoritesKey] ?: @[];
-}
-
-+ (BOOL)isFavoritePath:(NSString *)path
-{
-    return path.length && [[self favoritePaths] containsObject:path];
-}
-
-+ (BOOL)toggleFavoritePath:(NSString *)path
-{
-    if (!path.length) return NO;
-    NSMutableArray<NSString *> *paths = [[self favoritePaths] mutableCopy];
-    BOOL nowFavorite;
-    if ([paths containsObject:path]) {
-        [paths removeObject:path];
-        nowFavorite = NO;
-    } else {
-        [paths insertObject:path atIndex:0];
-        nowFavorite = YES;
-    }
-    [NSUserDefaults.standardUserDefaults setObject:paths forKey:kWQMFavoritesKey];
-    return nowFavorite;
-}
-
-+ (void)removeFavoritePath:(NSString *)path
-{
-    NSMutableArray<NSString *> *paths = [[self favoritePaths] mutableCopy];
-    [paths removeObject:path];
-    [NSUserDefaults.standardUserDefaults setObject:paths forKey:kWQMFavoritesKey];
-}
 
 #pragma mark Sandbox token
 
@@ -734,125 +694,6 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
         }
     }
     return YES;
-}
-
-@end
-
-#pragma mark - Favorites list
-
-@implementation WQMFavoritesViewController {
-    NSArray<NSString *> *_paths;
-}
-
-- (instancetype)init
-{
-    return [super initWithStyle:UITableViewStylePlain];
-}
-
-- (void)viewDidLoad
-{
-    [super viewDidLoad];
-    self.title = WQML(@"FAVORITE_PATHS", @"常用路径");
-    self.view.backgroundColor = WQMTheme.canvasColor;
-    self.tableView.backgroundColor = UIColor.clearColor;
-    WQMCardListTableConfigure(self.tableView);
-    self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 74;
-    self.tableView.contentInset = UIEdgeInsetsMake(12, 0, 12, 0);
-    [self.tableView registerClass:WQMCardListCell.class forCellReuseIdentifier:@"favorite"];
-}
-
-- (void)viewWillAppear:(BOOL)animated
-{
-    [super viewWillAppear:animated];
-    _paths = [WQMExtraTools favoritePaths];
-    [self.tableView reloadData];
-}
-
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
-{
-    return MAX((NSInteger)_paths.count, 1);
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView
-         cellForRowAtIndexPath:(NSIndexPath *)indexPath
-{
-    WQMCardListCell *cell = [tableView dequeueReusableCellWithIdentifier:@"favorite"
-                                                            forIndexPath:indexPath];
-    // The card leaves its own margin on every side; no chevron.
-    // Corner radius matches the file list cards (16, not the shared 30).
-    cell.cardView.layer.cornerRadius = 16;
-    [cell setAccessorySymbol:nil];
-    cell.subtitleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightRegular];
-    if (!_paths.count) {
-        [cell configureTitle:WQML(@"FAVORITE_PATHS_EMPTY", @"还没有常用路径")
-                    subtitle:WQML(@"FAVORITE_PATHS_EMPTY_DETAIL",
-                        @"在文件列表的路径行点星标，或长按文件收藏。")
-                       image:[UIImage systemImageNamed:@"star"]];
-        cell.titleLabel.hidden = NO;
-        cell.iconView.tintColor = WQMTheme.textSecondaryColor;
-        return cell;
-    }
-    NSString *path = _paths[(NSUInteger)indexPath.row];
-    BOOL isDirectory = NO;
-    [NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&isDirectory];
-    // Only the full path shows; no large title line above it.
-    [cell configureTitle:nil subtitle:path
-                   image:[UIImage systemImageNamed:isDirectory ? @"folder.fill" : @"doc.fill"]];
-    cell.titleLabel.hidden = YES;
-    cell.iconView.tintColor = isDirectory ? UIColor.systemBlueColor
-                                           : WQMTheme.textSecondaryColor;
-    return cell;
-}
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
-{
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (!_paths.count) return;
-    NSString *path = _paths[(NSUInteger)indexPath.row];
-    BOOL isDirectory = NO;
-    BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:path
-                                                     isDirectory:&isDirectory];
-    if (!exists) {
-        // The container may just not be granted yet; browsing asks for it.
-        WQMSpaceLensViewController *lens = [[WQMSpaceLensViewController alloc]
-            initWithPath:path title:path.lastPathComponent];
-        [self.navigationController pushViewController:lens animated:YES];
-        return;
-    }
-    if (isDirectory) {
-        WQMSpaceLensViewController *lens = [[WQMSpaceLensViewController alloc]
-            initWithPath:path title:path.lastPathComponent];
-        [self.navigationController pushViewController:lens animated:YES];
-    } else {
-        WQMFilePreviewViewController *preview = [[WQMFilePreviewViewController alloc]
-            initWithFilePath:path name:path.lastPathComponent];
-        [self.navigationController pushViewController:preview animated:YES];
-    }
-}
-
-- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
-    trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
-{
-    if (!_paths.count) return nil;
-    NSString *path = _paths[(NSUInteger)indexPath.row];
-    __weak typeof(self) weakSelf = self;
-    UIContextualAction *remove = [UIContextualAction
-        contextualActionWithStyle:UIContextualActionStyleDestructive title:nil
-                          handler:^(__unused UIContextualAction *action,
-                                    __unused UIView *sourceView,
-                                    void (^completion)(BOOL)) {
-        completion(YES);
-        [WQMExtraTools removeFavoritePath:path];
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        self->_paths = [WQMExtraTools favoritePaths];
-        [self.tableView reloadData];
-        [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
-        [WQMAlertPresenter showToast:WQML(@"FAVORITE_REMOVED", @"已取消收藏")];
-    }];
-    remove.image = [UIImage systemImageNamed:@"star.slash"];
-    return [UISwipeActionsConfiguration configurationWithActions:@[remove]];
 }
 
 @end
