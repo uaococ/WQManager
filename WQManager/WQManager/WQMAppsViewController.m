@@ -5,6 +5,7 @@
 #import "WQMFilesViewController.h"
 #import "WQMFileAuditViewController.h"
 #import "WQMGlobalFileSearchViewController.h"
+#import "WQMGoToPathViewController.h"
 #import "WQMContainersViewController.h"
 #import "WQMSystemGroupViewController.h"
 #import "WQMToolsViewController.h"
@@ -812,30 +813,14 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
     });
 }
 
-/// "前往路径": type a path, land on that folder (or file preview).
+/// "前往路径": its own page (suggestions + recent paths), pushed like
+/// Find Files; opening routes back through openPath: below.
 - (void)showGoToPath
 {
-    UIAlertController *alert = [UIAlertController
-        alertControllerWithTitle:WQML(@"GO_TO_PATH", @"前往路径")
-                         message:WQML(@"GO_TO_PATH_PROMPT", @"输入要打开的完整路径。")
-                  preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.placeholder = @"/var/mobile/…";
-        field.clearButtonMode = UITextFieldViewModeWhileEditing;
-        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
-        field.autocorrectionType = UITextAutocorrectionTypeNo;
-        field.keyboardType = UIKeyboardTypeURL;
-        field.accessibilityIdentifier = @"apps.go-to-path.field";
-    }];
     __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:WQML(@"CANCEL", @"取消")
-                                              style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:WQML(@"GO_TO_PATH_CONFIRM", @"前往")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(__unused UIAlertAction *action) {
-        [weakSelf openPath:alert.textFields.firstObject.text];
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    WQMGoToPathViewController *page = [[WQMGoToPathViewController alloc]
+        initWithOpenPath:^(NSString *path) { [weakSelf openPath:path]; }];
+    [self.navigationController pushViewController:page animated:YES];
 }
 
 - (void)presentGoToPathMessage:(NSString *)title body:(NSString *)body
@@ -845,7 +830,8 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
                                                               preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:WQML(@"OK", @"确定")
                                               style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+    UIViewController *top = self.navigationController.topViewController ?: self;
+    [top presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)openPath:(NSString *)rawPath
@@ -877,7 +863,8 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
         if (borrowed) wq_grant_release(path);
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
-            if (!self || self.navigationController.topViewController != self) return;
+            UIViewController *top = self.navigationController.topViewController;
+            if (!self || (top != self && ![top isKindOfClass:WQMGoToPathViewController.class])) return;
             if (!exists) {
                 [self presentGoToPathMessage:WQML(@"GO_TO_PATH_NOT_FOUND", @"路径不存在") body:path];
                 return;

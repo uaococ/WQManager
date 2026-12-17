@@ -99,11 +99,23 @@ static const NSUInteger kWQMPreviewHexBytes = 4096;
             [self loadMedia];
             break;
         case WQMFilePreviewKindText: {
-            UIBarButtonItem *edit = [[UIBarButtonItem alloc]
-                initWithTitle:WQML(@"EDITOR_EDIT", @"编辑")
-                        style:UIBarButtonItemStylePlain target:self
-                       action:@selector(editTextTapped)];
-            self.navigationItem.rightBarButtonItems = @[share, edit];
+            // No edit entry at all for a read-only file. The check borrows
+            // the same grant a save would, off the main thread; the entry
+            // appears only once the file is known writable.
+            NSString *path = self.filePath;
+            __weak typeof(self) weakSelf = self;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                BOOL readOnly = [WQMExtraTools isReadOnlyPath:path];
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    __strong typeof(weakSelf) self = weakSelf;
+                    if (!self || readOnly) return;
+                    UIBarButtonItem *edit = [[UIBarButtonItem alloc]
+                        initWithTitle:WQML(@"EDITOR_EDIT", @"编辑")
+                                style:UIBarButtonItemStylePlain target:self
+                               action:@selector(editTextTapped)];
+                    self.navigationItem.rightBarButtonItems = @[share, edit];
+                });
+            });
             [self loadText];
             break;
         }

@@ -7,6 +7,7 @@
 #import "WQMPerf.h"
 #import "WQMAppModel.h"
 #import "WQAccess.h"
+#import "WQBulkListing.h"
 #import "WQMLanguageManager.h"
 #import "WQMTheme.h"
 #import "WQMPathBarView.h"
@@ -84,7 +85,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 @property (nonatomic, strong) UIImageView *checkView;
 @property (nonatomic) BOOL showsDisclosure;
 - (void)configureTitle:(NSString *)title subtitle:(NSString *)subtitle
-             directory:(BOOL)directory noAccess:(BOOL)noAccess;
+             directory:(BOOL)directory noAccess:(BOOL)noAccess readOnly:(BOOL)readOnly;
 - (void)setPicking:(BOOL)picking picked:(BOOL)picked;
 @end
 
@@ -191,14 +192,16 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 }
 
 - (void)configureTitle:(NSString *)title subtitle:(NSString *)subtitle
-             directory:(BOOL)directory noAccess:(BOOL)noAccess
+             directory:(BOOL)directory noAccess:(BOOL)noAccess readOnly:(BOOL)readOnly
 {
     self.titleLabel.text = title;
-    self.subtitleLabel.text = WQMSubtitleWithNoAccess(subtitle, noAccess);
-    // No access: greyed, with the lock; a reused cell gets its colours back.
+    self.subtitleLabel.text = WQMSubtitleWithAccessMark(subtitle, noAccess, readOnly);
+    // No access: greyed, with the lock; read-only: crossed pencil, title
+    // stays normal. A reused cell gets its colours back.
     self.titleLabel.textColor = noAccess ? WQMTheme.textSecondaryColor : WQMTheme.textPrimaryColor;
-    self.lockView.hidden = !noAccess;
-    _lockWidth.constant = noAccess ? 14 : 0;
+    self.lockView.image = noAccess ? WQMNoAccessLockImage() : WQMReadOnlyImage();
+    self.lockView.hidden = !noAccess && !readOnly;
+    _lockWidth.constant = (noAccess || readOnly) ? 14 : 0;
     self.iconView.image = [UIImage systemImageNamed:WQMFileSymbolName(title, directory)];
     self.iconView.tintColor = noAccess ? WQMTheme.textSecondaryColor
         : WQMFileTint(title, directory);
@@ -250,6 +253,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     WQScanCancellation *_searchCancellation;
     dispatch_queue_t _searchQueue;
     NSMutableDictionary<NSString *, NSSet<NSString *> *> *_noAccessCache;
+    NSMutableDictionary<NSString *, NSSet<NSString *> *> *_readOnlyCache;
     WQScanCancellation *_cancellation;
     dispatch_queue_t _scanQueue;
     NSMutableArray<NSString *> *_titles;
@@ -264,7 +268,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     NSString *_crumbRootLabel;
     NSMutableDictionary<NSString *, NSArray<NSDictionary<NSString *, id> *> *> *_cache;
     NSArray<NSDictionary<NSString *, id> *> *_children;
-    BOOL _lensDebugFinished;
     BOOL _loading;
     UIView *_actionBar;
     UILabel *_actionLabel;
@@ -289,6 +292,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         _paths = [NSMutableArray new];
         _cache = [NSMutableDictionary new];
         _noAccessCache = [NSMutableDictionary new];
+        _readOnlyCache = [NSMutableDictionary new];
         _scanQueue = dispatch_queue_create("com.wqmanager.spacelens", DISPATCH_QUEUE_SERIAL);
         _searchQueue = dispatch_queue_create("com.wqmanager.spacelens.search", DISPATCH_QUEUE_SERIAL);
         if (app.containerPath.length) {
@@ -343,6 +347,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         _paths = [NSMutableArray new];
         _cache = [NSMutableDictionary new];
         _noAccessCache = [NSMutableDictionary new];
+        _readOnlyCache = [NSMutableDictionary new];
         _scanQueue = dispatch_queue_create("com.wqmanager.spacelens", DISPATCH_QUEUE_SERIAL);
         _searchQueue = dispatch_queue_create("com.wqmanager.spacelens.search", DISPATCH_QUEUE_SERIAL);
         // One breadcrumb segment per real path component, so tapping a
@@ -412,6 +417,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         _paths = [NSMutableArray arrayWithObject:path ?: @"/"];
         _cache = [NSMutableDictionary new];
         _noAccessCache = [NSMutableDictionary new];
+        _readOnlyCache = [NSMutableDictionary new];
         _scanQueue = dispatch_queue_create("com.wqmanager.spacelens", DISPATCH_QUEUE_SERIAL);
         _searchQueue = dispatch_queue_create("com.wqmanager.spacelens.search", DISPATCH_QUEUE_SERIAL);
     }
@@ -690,9 +696,10 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
                         WQChildNameKey: name,
                         WQChildPathKey: path,
                         WQChildIsDirectoryKey: @(directory),
-                        WQChildBytesKey: @(directory ? 0 : (unsigned long long)st.st_size),
+                        WQChildBytesKey: @(directory ? 0 : WQMAllocatedBytesForStat(&st)),
                         @"WQMRelativePath": relative,
                         @"WQMNoAccess": @(borrowed && WQMPathHasNoAccess(path, directory)),
+                        @"WQMReadOnly": @(borrowed && !directory && WQMPathIsReadOnly(path)),
                     }];
                 }
                 if (visited > 100000) break;
@@ -1280,6 +1287,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         // measurement took is held; judging later, after it may have been
         // evicted, would mark readable rows.
         NSMutableSet<NSString *> *noAccess = [NSMutableSet new];
+        NSMutableSet<NSString *> *readOnly = [NSMutableSet new];
         // Borrow the grant for the judgement: the measurement's own grant
         // sits in a capped table and can be evicted by a concurrent scan,
         // which would mark readable rows. No borrow, no marks.
@@ -1287,10 +1295,13 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         if (borrowed) {
             for (NSDictionary<NSString *, id> *child in children) {
                 NSString *childName = child[WQChildNameKey];
-                if (childName.length &&
-                    WQMPathHasNoAccess([path stringByAppendingPathComponent:childName],
-                                       [child[WQChildIsDirectoryKey] boolValue])) {
+                if (!childName.length) continue;
+                NSString *childPath = [path stringByAppendingPathComponent:childName];
+                BOOL childDirectory = [child[WQChildIsDirectoryKey] boolValue];
+                if (WQMPathHasNoAccess(childPath, childDirectory)) {
                     [noAccess addObject:childName];
+                } else if (!childDirectory && WQMPathIsReadOnly(childPath)) {
+                    [readOnly addObject:childName];
                 }
             }
             wq_grant_release(path);
@@ -1304,6 +1315,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
             }
             self->_cache[path] = children;
             self->_noAccessCache[path] = noAccess;
+            self->_readOnlyCache[path] = readOnly;
             [self applyChildren:children result:result];
         });
     });
@@ -2235,8 +2247,11 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
     BOOL noAccess = child[@"WQMNoAccess"]
         ? [child[@"WQMNoAccess"] boolValue]
         : [_noAccessCache[[self currentPath]] containsObject:child[WQChildNameKey]];
+    BOOL readOnly = child[@"WQMReadOnly"]
+        ? [child[@"WQMReadOnly"] boolValue]
+        : [_readOnlyCache[[self currentPath]] containsObject:child[WQChildNameKey]];
     [cell configureTitle:child[WQChildNameKey] subtitle:subtitle
-               directory:directory noAccess:noAccess];
+               directory:directory noAccess:noAccess readOnly:readOnly];
     [cell setPicking:_picking picked:[_picked containsIndex:(NSUInteger)indexPath.row]];
     return cell;
 }

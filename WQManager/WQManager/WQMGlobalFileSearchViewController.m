@@ -18,6 +18,8 @@
 #import "WQMTheme.h"
 #import "WQAccess.h"
 #import "WQMFileAccessMark.h"
+#import "WQMAuditFileDeleter.h"
+#import "WQMFileExport.h"
 #import <stdatomic.h>
 
 static const NSUInteger WQMGlobalSearchDisplayLimit = 300;
@@ -148,7 +150,9 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 /// One match: a tile in the colour of its kind with the extension on it, the
 /// name with the search words marked, the app and folder, and the size.
 @interface WQMSearchResultCell : UITableViewCell
-- (void)configureWithFile:(WQMAuditFile *)file query:(nullable NSString *)query noAccess:(BOOL)noAccess;
+- (void)configureWithFile:(WQMAuditFile *)file query:(nullable NSString *)query
+                 noAccess:(BOOL)noAccess readOnly:(BOOL)readOnly;
+- (void)setPicking:(BOOL)picking picked:(BOOL)picked;
 @end
 
 @implementation WQMSearchResultCell {
@@ -158,6 +162,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     WQMBackupIconDisc *_appIcon;
     UILabel *_metaLabel;
     UIImageView *_lockView;
+    UIImageView *_checkView;
     UILabel *_sizeLabel;
 }
 
@@ -220,8 +225,19 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
         [_lockView setContentHuggingPriority:UILayoutPriorityRequired
                                      forAxis:UILayoutConstraintAxisHorizontal];
 
+        _checkView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"circle"]];
+        _checkView.tintColor = UIColor.secondaryLabelColor;
+        _checkView.contentMode = UIViewContentModeScaleAspectFit;
+        _checkView.hidden = YES;
+        [_checkView.widthAnchor constraintEqualToConstant:22].active = YES;
+        [_checkView.heightAnchor constraintEqualToConstant:22].active = YES;
+        [_checkView setContentHuggingPriority:UILayoutPriorityRequired
+                                      forAxis:UILayoutConstraintAxisHorizontal];
+        [_checkView setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                                    forAxis:UILayoutConstraintAxisHorizontal];
+
         UIStackView *row = [[UIStackView alloc]
-            initWithArrangedSubviews:@[_tile, texts, _lockView, _sizeLabel]];
+            initWithArrangedSubviews:@[_tile, texts, _lockView, _checkView, _sizeLabel]];
         row.spacing = 12;
         row.alignment = UIStackViewAlignmentCenter;
         row.translatesAutoresizingMaskIntoConstraints = NO;
@@ -251,7 +267,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     return self;
 }
 
-- (void)configureWithFile:(WQMAuditFile *)file query:(NSString *)query noAccess:(BOOL)noAccess
+- (void)configureWithFile:(WQMAuditFile *)file query:(NSString *)query noAccess:(BOOL)noAccess readOnly:(BOOL)readOnly
 {
     NSString *name = file.relativePath.lastPathComponent;
     NSString *extension = file.relativePath.pathExtension.uppercaseString;
@@ -260,7 +276,8 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     _tile.backgroundColor = WQMSearchCategoryColor(file.category);
     // No access: greyed, with the lock; a reused cell gets its colours back.
     _tile.alpha = noAccess ? 0.45 : 1;
-    _lockView.hidden = !noAccess;
+    _lockView.image = noAccess ? WQMNoAccessLockImage() : WQMReadOnlyImage();
+    _lockView.hidden = !noAccess && !readOnly;
     _nameLabel.textColor = noAccess ? UIColor.secondaryLabelColor : UIColor.labelColor;
     _sizeLabel.textColor = UIColor.secondaryLabelColor;
 
@@ -282,12 +299,19 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 
     [_appIcon setBundleIdentifier:file.bundleIdentifier displayName:file.appName];
     NSString *folder = file.relativePath.stringByDeletingLastPathComponent;
-    _metaLabel.text = WQMSubtitleWithNoAccess(folder.length
-        ? [NSString stringWithFormat:@"%@ · %@", file.appName, folder] : file.appName, noAccess);
+    _metaLabel.text = WQMSubtitleWithAccessMark(folder.length
+        ? [NSString stringWithFormat:@"%@ · %@", file.appName, folder] : file.appName, noAccess, readOnly);
     _sizeLabel.text = WQMFormatBytes(file.bytes);
     self.accessibilityLabel = name;
     self.accessibilityValue = [NSString stringWithFormat:@"%@，%@，%@", _sizeLabel.text, file.appName, file.relativePath];
     self.accessibilityTraits = UIAccessibilityTraitButton;
+}
+
+- (void)setPicking:(BOOL)picking picked:(BOOL)picked
+{
+    _checkView.hidden = !picking;
+    _checkView.image = [UIImage systemImageNamed:picked ? @"checkmark.circle.fill" : @"circle"];
+    _checkView.tintColor = picked ? WQMTheme.accentColor : UIColor.secondaryLabelColor;
 }
 
 @end
@@ -392,8 +416,21 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     BOOL _refreshPending;
     /// Paths whose row has already slid in, so a refresh does not replay it.
     NSMutableSet<NSString *> *_arrivedPaths;
-    /// Absolute paths the last access check found unreadable.
+    /// Absolute paths the last access check found unreadable / read-only.
     NSSet<NSString *> *_noAccessPaths;
+    NSSet<NSString *> *_readOnlyPaths;
+    /// Multi-select like Large Files; picked by absolute path so a
+    /// re-sort or refresh cannot shift the selection onto other rows.
+    BOOL _picking;
+    NSMutableSet<NSString *> *_pickedPaths;
+    UIBarButtonItem *_selectItem;
+    UIView *_actionBar;
+    UILabel *_actionLabel;
+    UIButton *_copyButton;
+    UIButton *_cutButton;
+    UIButton *_exportButton;
+    UIButton *_deleteButton;
+    WQMAuditFileDeleter *_deleter;
     CFTimeInterval _lastArrival;
 }
 
@@ -410,6 +447,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
         _filterQueue = dispatch_queue_create("mumu.wqmanager.search.filter",
             dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
         _arrivedPaths = [NSMutableSet new];
+        _pickedPaths = [NSMutableSet new];
         _sortOrder = WQMFileSortOrderSizeDescending;
         _totalApps = apps.count;
     }
@@ -432,7 +470,15 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     self.tableView.accessibilityIdentifier = @"global-search.table";
     [self.tableView registerClass:WQMSearchResultCell.class forCellReuseIdentifier:@"global-search"];
     [self.tableView registerClass:WQMSearchEmptyCell.class forCellReuseIdentifier:@"global-search.blank"];
+    _selectItem = [[UIBarButtonItem alloc] initWithTitle:WQML(@"LENS_SELECT", @"选择")
+                                                   style:UIBarButtonItemStylePlain
+                                                  target:self
+                                                  action:@selector(togglePicking)];
+    _selectItem.accessibilityIdentifier = @"global-search.select";
+    _selectItem.enabled = NO;
+    self.navigationItem.rightBarButtonItem = _selectItem;
     [self buildHeader];
+    [self buildActionBar];
     self.refreshControl = [UIRefreshControl new];
     [self.refreshControl addTarget:self action:@selector(refreshPulled) forControlEvents:UIControlEventValueChanged];
     [self loadFiles];
@@ -473,6 +519,192 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     _headerSize = size;
     _header.frame = CGRectMake(0, 0, width, size.height);
     self.tableView.tableHeaderView = _header;
+}
+
+#pragma mark Multi-select
+
+/// The multi-select bar, same as Large Files: 已选 N 项 · 大小 on the
+/// left, copy / cut / export / delete on the right.
+- (void)buildActionBar
+{
+    _actionBar = [UIView new];
+    _actionBar.translatesAutoresizingMaskIntoConstraints = NO;
+    _actionBar.backgroundColor = WQMTheme.raisedSurfaceColor;
+    _actionBar.layer.cornerRadius = 18;
+    _actionBar.layer.cornerCurve = kCACornerCurveContinuous;
+    _actionBar.hidden = YES;
+
+    _actionLabel = [UILabel new];
+    _actionLabel.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
+    _actionLabel.textColor = UIColor.secondaryLabelColor;
+    _actionLabel.translatesAutoresizingMaskIntoConstraints = NO;
+
+    _copyButton = [self actionBarButton:@"doc.on.doc" label:WQML(@"BROWSER_COPY", @"复制")
+                                 action:@selector(copyPicked)];
+    _cutButton = [self actionBarButton:@"scissors" label:WQML(@"BROWSER_CUT", @"剪切")
+                                action:@selector(cutPicked)];
+    _exportButton = [self actionBarButton:@"square.and.arrow.up" label:WQML(@"LENS_EXPORT", @"导出")
+                                   action:@selector(exportPicked)];
+    _deleteButton = [self actionBarButton:@"trash" label:WQML(@"LENS_DELETE", @"删除")
+                                   action:@selector(deletePicked)];
+    _deleteButton.tintColor = WQMTheme.dangerColor;
+
+    [self.tableView addSubview:_actionBar];
+    [_actionBar addSubview:_actionLabel];
+    [_actionBar addSubview:_copyButton];
+    [_actionBar addSubview:_cutButton];
+    [_actionBar addSubview:_exportButton];
+    [_actionBar addSubview:_deleteButton];
+    UILayoutGuide *frame = self.tableView.frameLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [_actionBar.leadingAnchor constraintEqualToAnchor:frame.leadingAnchor constant:16],
+        [_actionBar.trailingAnchor constraintEqualToAnchor:frame.trailingAnchor constant:-16],
+        [_actionBar.bottomAnchor constraintEqualToAnchor:frame.bottomAnchor constant:-8],
+        [_actionBar.heightAnchor constraintEqualToConstant:48],
+        [_actionLabel.leadingAnchor constraintEqualToAnchor:_actionBar.leadingAnchor constant:16],
+        [_actionLabel.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor],
+        [_actionLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_copyButton.leadingAnchor constant:-8],
+        [_copyButton.trailingAnchor constraintEqualToAnchor:_cutButton.leadingAnchor constant:-18],
+        [_copyButton.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor],
+        [_copyButton.widthAnchor constraintEqualToConstant:34],
+        [_copyButton.heightAnchor constraintEqualToConstant:34],
+        [_cutButton.trailingAnchor constraintEqualToAnchor:_exportButton.leadingAnchor constant:-18],
+        [_cutButton.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor],
+        [_cutButton.widthAnchor constraintEqualToConstant:34],
+        [_cutButton.heightAnchor constraintEqualToConstant:34],
+        [_exportButton.trailingAnchor constraintEqualToAnchor:_deleteButton.leadingAnchor constant:-18],
+        [_exportButton.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor],
+        [_exportButton.widthAnchor constraintEqualToConstant:34],
+        [_exportButton.heightAnchor constraintEqualToConstant:34],
+        [_deleteButton.trailingAnchor constraintEqualToAnchor:_actionBar.trailingAnchor constant:-16],
+        [_deleteButton.centerYAnchor constraintEqualToAnchor:_actionBar.centerYAnchor],
+        [_deleteButton.widthAnchor constraintEqualToConstant:34],
+        [_deleteButton.heightAnchor constraintEqualToConstant:34],
+    ]];
+    [self updateActionBar];
+}
+
+- (UIButton *)actionBarButton:(NSString *)symbol label:(NSString *)label action:(SEL)action
+{
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+    button.accessibilityLabel = label;
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    button.enabled = NO;
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return button;
+}
+
+- (void)togglePicking
+{
+    if (!_picking && (_scanning || !_visibleFiles.count)) return;
+    [self setPicking:!_picking];
+}
+
+- (void)setPicking:(BOOL)picking
+{
+    _picking = picking;
+    if (!picking) [_pickedPaths removeAllObjects];
+    _selectItem.title = picking ? WQML(@"LENS_DONE", @"完成") : WQML(@"LENS_SELECT", @"选择");
+    self.refreshControl.enabled = !picking;
+    if (picking) [_searchField resignFirstResponder];
+    [self updateActionBar];
+    [self.tableView reloadData];
+}
+
+/// Leaving multi-select whenever the list is about to change under it
+/// (new scan, query, category, size or sort), so a picked path can
+/// never be acted on while invisible.
+- (void)leavePicking
+{
+    if (_picking) [self setPicking:NO];
+}
+
+- (NSArray<WQMAuditFile *> *)pickedFiles
+{
+    NSMutableArray<WQMAuditFile *> *picked = [NSMutableArray new];
+    for (WQMAuditFile *file in _visibleFiles) {
+        if ([_pickedPaths containsObject:file.absolutePath]) [picked addObject:file];
+    }
+    return picked;
+}
+
+- (void)updateActionBar
+{
+    _actionBar.hidden = !_picking;
+    _selectItem.enabled = _picking || (!_scanning && _visibleFiles.count > 0);
+    NSArray<WQMAuditFile *> *picked = [self pickedFiles];
+    unsigned long long bytes = 0;
+    BOOL cuttable = picked.count > 0;
+    for (WQMAuditFile *file in picked) {
+        bytes += file.bytes;
+        if ([WQMFileOperationMenu writeRefusedForPath:file.absolutePath.stringByDeletingLastPathComponent]) {
+            cuttable = NO;
+        }
+    }
+    _actionLabel.text = picked.count
+        ? [NSString stringWithFormat:WQML(@"LENS_SELECTED", @"已选 %lu 项 · %@"),
+           (unsigned long)picked.count, WQMFormatBytes(bytes)]
+        : WQML(@"LENS_NOTHING_SELECTED", @"请先选择项目。");
+    _copyButton.enabled = picked.count > 0;
+    _cutButton.enabled = cuttable;
+    _exportButton.enabled = picked.count > 0;
+    _deleteButton.enabled = picked.count > 0;
+}
+
+- (void)stagePickedMove:(BOOL)move
+{
+    NSArray<WQMAuditFile *> *picked = [self pickedFiles];
+    if (!picked.count) return;
+    NSMutableArray<NSString *> *paths = [NSMutableArray new];
+    for (WQMAuditFile *file in picked) [paths addObject:file.absolutePath];
+    [self setPicking:NO];
+    [WQMFilePasteboard.shared stagePaths:paths move:move];
+    [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
+    [WQMAlertPresenter showToast:move ? WQML(@"BROWSER_CUT_DONE", @"已剪切")
+                                      : WQML(@"BROWSER_COPIED", @"已复制")];
+}
+
+- (void)copyPicked { [self stagePickedMove:NO]; }
+- (void)cutPicked { [self stagePickedMove:YES]; }
+
+- (void)exportPicked
+{
+    NSArray<WQMAuditFile *> *picked = [self pickedFiles];
+    if (!picked.count) return;
+    NSMutableArray<NSString *> *paths = [NSMutableArray new];
+    for (WQMAuditFile *file in picked) [paths addObject:file.absolutePath];
+    [self setPicking:NO];
+    [WQMFileExport exportPaths:paths from:self completion:nil];
+}
+
+- (void)deletePicked
+{
+    [self deleteFiles:[self pickedFiles]];
+}
+
+- (void)deleteFiles:(NSArray<WQMAuditFile *> *)files
+{
+    if (!files.count) return;
+    if (!_deleter) {
+        _deleter = [[WQMAuditFileDeleter alloc] initWithAppsByBundle:_appsByBundle
+                                                           presenter:self];
+    }
+    __weak typeof(self) weakSelf = self;
+    [_deleter deleteFiles:files completion:^(NSSet<NSString *> *removedPaths) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        if (removedPaths.count) {
+            NSMutableArray<WQMAuditFile *> *kept = [NSMutableArray new];
+            for (WQMAuditFile *file in self->_allFiles) {
+                if (![removedPaths containsObject:file.absolutePath]) [kept addObject:file];
+            }
+            self->_allFiles = kept;
+            [self->_pickedPaths minusSet:removedPaths];
+        }
+        if (self->_picking) [self setPicking:NO];
+        [self reapplyFilter];
+    }];
 }
 
 #pragma mark Header
@@ -673,6 +905,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     if (category == _category) return;
     [[UISelectionFeedbackGenerator new] selectionChanged];
     _category = category;
+    [self leavePicking];
     [self refreshFilterMenus];
     [self reapplyFilter];
 }
@@ -681,6 +914,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 
 - (void)queryChanged
 {
+    [self leavePicking];
     _query = [_searchField.text copy];
     [self reapplyFilter];
 }
@@ -747,6 +981,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
         UIAction *action = [UIAction actionWithTitle:title image:nil identifier:nil handler:^(__unused UIAction *selected) {
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
+            [self leavePicking];
             self->_minimumBytes = bytes;
             [self refreshFilterMenus];
             [self reapplyFilter];
@@ -778,6 +1013,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
         UIAction *action = [UIAction actionWithTitle:[self sortTitleForOrder:order] image:nil identifier:nil handler:^(__unused UIAction *selected) {
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
+            [self leavePicking];
             self->_sortOrder = order;
             [self refreshFilterMenus];
             [self reapplyFilter];
@@ -797,6 +1033,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 
 - (void)loadFiles
 {
+    [self leavePicking];
     if (_scanning) {
         [self.refreshControl endRefreshing];
         return;
@@ -886,6 +1123,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
             [WQMLongOperationBanner.shared hide];
             [self.refreshControl endRefreshing];
             self->_scanning = NO;
+            [self updateActionBar];
             self->_cancelled = cancellation.cancelled;
             self->_cancellation = nil;
             [self updateScanLabel];
@@ -975,6 +1213,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     _matchedTotal = total;
     _matchedBytes = bytes;
     _visibleFiles = visible;
+    [self updateActionBar];
     [self updateScanLabel];
     [self updateSummary];
     [self.tableView reloadData];
@@ -989,6 +1228,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 {
     if (!visible.count) {
         _noAccessPaths = nil;
+        _readOnlyPaths = nil;
         return;
     }
     __weak typeof(self) weakSelf = self;
@@ -1005,11 +1245,14 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
             [group addObject:file];
         }
         NSMutableSet<NSString *> *noAccess = [NSMutableSet new];
+        NSMutableSet<NSString *> *readOnly = [NSMutableSet new];
         for (NSString *container in byContainer) {
             if (!wq_grant_acquire(container)) continue;
             for (WQMAuditFile *file in byContainer[container]) {
                 if (WQMPathHasNoAccess(file.absolutePath, NO)) {
                     [noAccess addObject:file.absolutePath];
+                } else if (WQMPathIsReadOnly(file.absolutePath)) {
+                    [readOnly addObject:file.absolutePath];
                 }
             }
             wq_grant_release(container);
@@ -1017,8 +1260,10 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
             if (!self || self->_visibleFiles != visible) return;
-            if ([self->_noAccessPaths isEqualToSet:noAccess]) return;
+            if ([self->_noAccessPaths isEqualToSet:noAccess] &&
+                [self->_readOnlyPaths isEqualToSet:readOnly]) return;
             self->_noAccessPaths = noAccess;
+            self->_readOnlyPaths = readOnly;
             [self.tableView reloadData];
         });
     });
@@ -1081,7 +1326,9 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     cell.accessibilityIdentifier = [NSString stringWithFormat:@"global-search.file.%ld", (long)indexPath.row];
     WQMAuditFile *file = _visibleFiles[(NSUInteger)indexPath.row];
     [cell configureWithFile:file query:_query
-                   noAccess:[_noAccessPaths containsObject:file.absolutePath]];
+                   noAccess:[_noAccessPaths containsObject:file.absolutePath]
+                   readOnly:[_readOnlyPaths containsObject:file.absolutePath]];
+    [cell setPicking:_picking picked:[_pickedPaths containsObject:file.absolutePath]];
     return cell;
 }
 
@@ -1110,16 +1357,28 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (!_visibleFiles.count) return;
-    [self presentActionsForFile:_visibleFiles[(NSUInteger)indexPath.row] indexPath:indexPath];
+    WQMAuditFile *file = _visibleFiles[(NSUInteger)indexPath.row];
+    if (_picking) {
+        if ([_pickedPaths containsObject:file.absolutePath]) {
+            [_pickedPaths removeObject:file.absolutePath];
+        } else {
+            [_pickedPaths addObject:file.absolutePath];
+        }
+        [tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];
+        [self updateActionBar];
+        return;
+    }
+    [self presentActionsForFile:file indexPath:indexPath];
 }
 
 /// Long press on a match: copy always, cut / rename only when the source may
-/// be written. The single suggestion / empty row (no visible files) gets no
-/// menu, and there is no multi-selection here to stage from.
+/// be written, delete into the recycle bin last. The empty row gets no menu,
+/// and neither does a row while multi-selecting.
 - (UIContextMenuConfiguration *)tableView:(UITableView *)tableView
     contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
                                         point:(CGPoint)point
 {
+    if (_picking) return nil;
     if (indexPath.row < 0 || (NSUInteger)indexPath.row >= _visibleFiles.count) return nil;
     WQMAuditFile *file = _visibleFiles[(NSUInteger)indexPath.row];
     NSString *path = file.absolutePath;
@@ -1132,7 +1391,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return [UIMenu menuWithChildren:@[]];
         BOOL writable = ![WQMFileOperationMenu writeRefusedForPath:path];
-        NSArray<UIAction *> *actions = [WQMFileOperationMenu actionsForPaths:@[path]
+        NSMutableArray<UIAction *> *actions = [[WQMFileOperationMenu actionsForPaths:@[path]
                                                                     allowCut:writable
                                                                  allowRename:writable
                                                                     noAccess:[self->_noAccessPaths containsObject:file.absolutePath]
@@ -1141,7 +1400,18 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
             // A rename changes the name the query matched: rescan, as a pull
             // refresh does, so the row comes back under its new name.
             [weakSelf loadFiles];
+        }] mutableCopy];
+        UIAction *deleteAction = [UIAction actionWithTitle:WQML(@"LENS_DELETE", @"删除")
+                                                     image:[UIImage systemImageNamed:@"trash"]
+                                                identifier:nil
+                                                   handler:^(__unused UIAction *action) {
+            [weakSelf deleteFiles:@[file]];
         }];
+        deleteAction.attributes = UIMenuElementAttributesDestructive;
+        if ([self->_noAccessPaths containsObject:file.absolutePath]) {
+            deleteAction.attributes |= UIMenuElementAttributesDisabled;
+        }
+        [actions addObject:deleteAction];
         return [UIMenu menuWithTitle:name children:actions];
     }];
 }

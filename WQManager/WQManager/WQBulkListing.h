@@ -12,6 +12,7 @@ typedef struct {
     dev_t device;
     uint64_t inode;
     off_t size;                  ///< logical size, regular files only
+    unsigned long long allocatedSize; ///< space on disk, regular files only
     struct timespec modified;
     struct timespec changed;
     const char *name;
@@ -21,6 +22,14 @@ typedef struct {
 /// Object types of ATTR_CMN_OBJTYPE (enum vtype in <sys/vnode.h>, which the
 /// iOS SDK does not ship). The values are part of the getattrlist ABI.
 enum { WQBulkTypeRegular = 1, WQBulkTypeDirectory = 2 };
+
+/// Space a file actually occupies on disk (st_blocks is in 512-byte units),
+/// so a sparse file counts what it uses, not its logical length. A file
+/// with no blocks allocated really uses none.
+static inline unsigned long long WQMAllocatedBytesForStat(const struct stat *st)
+{
+    return st->st_blocks > 0 ? (unsigned long long)st->st_blocks * 512ULL : 0;
+}
 
 /// Lists the directory open at `fd` with getattrlistbulk: the metadata of many
 /// entries per system call instead of one stat per entry. On a device, where
@@ -49,7 +58,7 @@ typedef NS_ENUM(NSInteger, WQBulkMeasureOutcome) {
     WQBulkMeasureOverBudget,   ///< the entry or time budget ran out; the total is partial
 };
 
-/// Total logical size of the regular files below the directory open at `fd`.
+/// Total space on disk of the regular files below the directory open at `fd`.
 /// Links are neither followed nor counted; subdirectories are opened with
 /// O_NOFOLLOW. `maxEntries` and `maxSeconds` of 0 mean unlimited; every listed
 /// entry, directories included, counts towards `maxEntries`. `entries`, when

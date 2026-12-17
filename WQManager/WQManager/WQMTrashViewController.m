@@ -343,6 +343,7 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
     WQMTrashSession *session = self.rowSessions[(NSUInteger)indexPath.row];
     // Trash items live in our own storage, so access(2) needs no grant.
     BOOL noAccess = WQMPathHasNoAccess(item.path, item.directory);
+    BOOL readOnly = !noAccess && !item.directory && WQMPathIsReadOnly(item.path);
     cell.nameLabel.text = item.name;
     cell.nameLabel.textColor = noAccess ? WQMTheme.textSecondaryColor : WQMTheme.textPrimaryColor;
     NSString *when = session.createdAt
@@ -352,7 +353,7 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
     NSString *sizeLine = when.length
         ? [NSString stringWithFormat:@"%@ · %@", WQMTrashBytes(item.bytes), when]
         : WQMTrashBytes(item.bytes);
-    sizeLine = WQMSubtitleWithNoAccess(sizeLine, noAccess);
+    sizeLine = WQMSubtitleWithAccessMark(sizeLine, noAccess, readOnly);
     NSMutableAttributedString *detail = [[NSMutableAttributedString alloc]
         initWithString:sizeLine
             attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:13],
@@ -367,7 +368,8 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
     cell.iconView.tintColor = noAccess ? WQMTheme.textSecondaryColor
         : item.directory ? [UIColor colorWithRed:0.16 green:0.62 blue:1.0 alpha:1.0]
         : WQMTheme.textSecondaryColor;
-    cell.lockView.hidden = !noAccess;
+    cell.lockView.image = noAccess ? WQMNoAccessLockImage() : WQMReadOnlyImage();
+    cell.lockView.hidden = !noAccess && !readOnly;
     cell.accessibilityIdentifier = [NSString stringWithFormat:@"trash.item.%ld.0",
                                      (long)indexPath.row];
     return cell;

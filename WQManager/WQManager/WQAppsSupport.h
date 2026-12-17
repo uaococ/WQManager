@@ -59,6 +59,32 @@ static inline unsigned long long WQMAppsSupportTreeSize(NSString * _Nullable pat
     return total;
 }
 
+/// Space on disk of a file or tree (st_blocks), for usage figures. The
+/// logical TreeSize above stays for copy/archive space checks, where the
+/// bytes written are the logical ones.
+static inline unsigned long long WQMAppsSupportAllocatedBytes(NSString * _Nullable path)
+{
+    if (!path.length) return 0;
+    struct stat st;
+    if (lstat(path.fileSystemRepresentation, &st) != 0) return 0;
+    if (!S_ISDIR(st.st_mode)) {
+        return S_ISREG(st.st_mode) && st.st_blocks > 0
+            ? (unsigned long long)st.st_blocks * 512ULL : 0;
+    }
+    unsigned long long total = 0;
+    NSDirectoryEnumerator *enumerator =
+        [NSFileManager.defaultManager enumeratorAtPath:path];
+    for (NSString *relative in enumerator) {
+        NSString *item = [path stringByAppendingPathComponent:relative];
+        struct stat itemStat;
+        if (lstat(item.fileSystemRepresentation, &itemStat) == 0 &&
+            S_ISREG(itemStat.st_mode) && itemStat.st_blocks > 0) {
+            total += (unsigned long long)itemStat.st_blocks * 512ULL;
+        }
+    }
+    return total;
+}
+
 static inline BOOL WQAppsSupportIsBool(id _Nullable value)
 {
     return [value isKindOfClass:NSNumber.class] &&

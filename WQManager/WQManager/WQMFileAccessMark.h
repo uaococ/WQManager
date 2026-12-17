@@ -32,6 +32,22 @@ static inline BOOL WQMPathHasNoAccess(NSString *_Nullable path, BOOL isDirectory
     return errno == EACCES || errno == EPERM;
 }
 
+/// YES when a regular file can be read but not saved: the file itself or
+/// its folder refuses writing (an atomic save needs the folder). Same
+/// grant precondition as WQMPathHasNoAccess. Folders are never marked:
+/// a folder refusing writes is a different thing from a read-only file.
+static inline BOOL WQMPathIsReadOnly(NSString *_Nullable path)
+{
+    if (!path.length) return NO;
+    if (access(path.fileSystemRepresentation, R_OK) != 0) return NO;
+    if (access(path.fileSystemRepresentation, W_OK) != 0 &&
+        (errno == EACCES || errno == EPERM)) return YES;
+    NSString *parent = path.stringByDeletingLastPathComponent;
+    if (parent.length && access(parent.fileSystemRepresentation, W_OK | X_OK) != 0 &&
+        (errno == EACCES || errno == EPERM)) return YES;
+    return NO;
+}
+
 /// The subtitle wording, in the app's language.
 static inline NSString *WQMNoAccessText(void)
 {
@@ -51,6 +67,30 @@ static inline NSString *WQMSubtitleWithNoAccess(NSString *_Nullable subtitle, BO
 static inline UIImage *_Nullable WQMNoAccessLockImage(void)
 {
     return [UIImage systemImageNamed:@"lock.fill"];
+}
+
+/// 只读 wording and the crossed-out pencil shown on a read-only row.
+/// The lock already means 无访问权限 (cannot even read); read-only can
+/// be opened and read, just not edited, so it gets its own mark and
+/// the title is not greyed.
+static inline NSString *WQMReadOnlyText(void)
+{
+    return WQML(@"FILE_READ_ONLY", @"只读");
+}
+
+static inline UIImage *_Nullable WQMReadOnlyImage(void)
+{
+    return [UIImage systemImageNamed:@"pencil.slash"];
+}
+
+/// `subtitle` with the access mark appended: 无访问权限 wins over 只读.
+static inline NSString *WQMSubtitleWithAccessMark(NSString *_Nullable subtitle,
+                                                  BOOL noAccess, BOOL readOnly)
+{
+    if (noAccess) return WQMSubtitleWithNoAccess(subtitle, YES);
+    if (!readOnly) return subtitle ?: @"";
+    return subtitle.length ? [subtitle stringByAppendingFormat:@" · %@", WQMReadOnlyText()]
+                           : WQMReadOnlyText();
 }
 
 NS_ASSUME_NONNULL_END

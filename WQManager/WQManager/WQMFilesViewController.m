@@ -25,6 +25,7 @@
     NSArray<WQMFileEntry *> *_rows;
     /// Relative paths the last access check found unreadable.
     NSSet<NSString *> *_noAccessPaths;
+    NSSet<NSString *> *_readOnlyPaths;
     NSArray<NSDictionary *> *_changes, *_visibleChanges;
     NSString *_status, *_extension;
     unsigned long long _minimum;
@@ -174,6 +175,7 @@
 {
     if (!rows.count) {
         _noAccessPaths = nil;
+        _readOnlyPaths = nil;
         return;
     }
     WQMAppModel *app = _app;
@@ -184,18 +186,26 @@
         BOOL borrowed = app ? wq_grant_acquire(root) : NO;
         if (app && !borrowed) return;
         NSMutableSet<NSString *> *noAccess = [NSMutableSet new];
+        NSMutableSet<NSString *> *readOnly = [NSMutableSet new];
         for (WQMFileEntry *file in rows) {
-            if (file.relativePath.length &&
-                WQMPathHasNoAccess([root stringByAppendingPathComponent:file.relativePath], NO)) {
+            if (!file.relativePath.length) continue;
+            NSString *path = [root stringByAppendingPathComponent:file.relativePath];
+            if (WQMPathHasNoAccess(path, NO)) {
                 [noAccess addObject:file.relativePath];
+            } else if (app && WQMPathIsReadOnly(path)) {
+                // Backup rows are a read-only source as a whole; marking
+                // every one would say nothing.
+                [readOnly addObject:file.relativePath];
             }
         }
         if (borrowed) wq_grant_release(root);
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
             if (!self || generation != self->_queryGeneration) return;
-            if ([self->_noAccessPaths isEqualToSet:noAccess]) return;
+            if ([self->_noAccessPaths isEqualToSet:noAccess] &&
+                [self->_readOnlyPaths isEqualToSet:readOnly]) return;
             self->_noAccessPaths = noAccess;
+            self->_readOnlyPaths = readOnly;
             [self.tableView reloadData];
         });
     });
@@ -247,11 +257,13 @@
     } else if (!_older && _rows.count) {
         WQMFileEntry *file = _rows[indexPath.row];
         noAccess = [_noAccessPaths containsObject:file.relativePath];
+        BOOL readOnly = [_readOnlyPaths containsObject:file.relativePath];
         [cell configureTitle:file.relativePath.lastPathComponent
-                    subtitle:WQMSubtitleWithNoAccess(
+                    subtitle:WQMSubtitleWithAccessMark(
                         [NSString stringWithFormat:@"%@\n%@", WQMFormatBytes(file.bytes), file.relativePath],
-                        noAccess)
-                       image:noAccess ? WQMNoAccessLockImage() : nil];
+                        noAccess, readOnly)
+                       image:noAccess ? WQMNoAccessLockImage()
+                           : readOnly ? WQMReadOnlyImage() : nil];
         [cell setAccessorySymbol:nil];
     } else {
         [cell configureTitle:_loading ? WQML(@"FILE_SCANNING", @"正在读取文件索引…") : WQML(@"FILE_NO_RESULTS", @"没有匹配的文件或差异")

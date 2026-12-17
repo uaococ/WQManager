@@ -97,7 +97,7 @@ static void WQMCatalogWalk(int fd, NSString *relative, NSMutableArray *files,
             } else if (item->type == WQBulkTypeRegular) {
                 WQMFileEntry *file = [WQMFileEntry new];
                 file.relativePath = [prefix stringByAppendingString:name];
-                file.bytes = MAX(0, item->size);
+                file.bytes = item->allocatedSize;
                 [file wq_setDevice:item->device inode:item->inode size:item->size
                           modified:item->modified changed:item->changed];
                 [files addObject:file];
@@ -167,7 +167,7 @@ static NSData *WQMCatalogDigest(NSString *root, WQMFileEntry *entry, WQMFileCata
     }
     if (fstat(fd, &after) != 0 || !WQSameObject(&before, &after) || before.st_size != after.st_size ||
         before.st_mtimespec.tv_sec != after.st_mtimespec.tv_sec || before.st_mtimespec.tv_nsec != after.st_mtimespec.tv_nsec ||
-        before.st_ctimespec.tv_sec != after.st_ctimespec.tv_sec || before.st_ctimespec.tv_nsec != after.st_ctimespec.tv_nsec || readBytes != entry.bytes) ok = NO;
+        before.st_ctimespec.tv_sec != after.st_ctimespec.tv_sec || before.st_ctimespec.tv_nsec != after.st_ctimespec.tv_nsec || readBytes != (unsigned long long)before.st_size) ok = NO;
     close(fd);
     if (!ok) return nil;
     uint8_t digest[CC_SHA256_DIGEST_LENGTH];

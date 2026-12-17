@@ -1713,7 +1713,7 @@ NSArray<NSDictionary<NSString *, id> *> *wq_measure_children(NSString *dir, WQSc
             if (sub == WQMeasureResultBudgetExceeded) budgetHit = YES;
             if (sub != WQMeasureResultKnown) childLimited = YES;
         } else if (S_ISREG(child.st_mode)) {
-            bytes = (unsigned long long)child.st_size;
+            bytes = WQMAllocatedBytesForStat(&child);
         } else {
             continue;  // links, sockets, pipes: not user-visible space
         }
@@ -1813,7 +1813,7 @@ static BOOL wq_remove_entry(int parent, NSString *name, NSString *path, unsigned
         if (fstatat(parent, item, &current, AT_SYMLINK_NOFOLLOW) != 0 || !WQSameObject(&before, &current)) return NO;
         rc = unlinkat(parent, item, directory ? AT_REMOVEDIR : 0);
     }
-    if (rc == 0 && !directory && freed) *freed += (unsigned long long)before.st_size;
+    if (rc == 0 && !directory && freed) *freed += WQMAllocatedBytesForStat(&before);
     if (rc != 0) wq_log(@"purge: %@ -> %@", path, wq_errno(errno));
     return rc == 0;
 }

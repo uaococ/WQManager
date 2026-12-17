@@ -62,6 +62,10 @@ BOOL wqm_token_covers_path(NSString *path);
 /// Writes data back to a file in another container, borrowing a grant.
 + (BOOL)writeData:(NSData *)data toPath:(NSString *)path error:(NSString *_Nullable *_Nullable)error;
 + (nullable NSData *)readDataAtPath:(NSString *)path maxBytes:(NSUInteger)maxBytes;
+/// YES when saving to `path` would be refused (protected/backup storage,
+/// or the file/folder refuses writing under the same grant a save takes).
+/// Editors check this before offering any edit entry.
++ (BOOL)isReadOnlyPath:(NSString *)path;
 
 @end
 

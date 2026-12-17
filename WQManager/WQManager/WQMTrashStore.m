@@ -210,9 +210,8 @@ static BOOL WQMTrashLeafValid(NSString *leaf)
                 if (![manager fileExistsAtPath:item.path isDirectory:&childDirectory]) continue;
                 item.directory = childDirectory;
                 item.bytes = childDirectory
-                    ? WQMAppsSupportTreeSize(item.path)
-                    : [[manager attributesOfItemAtPath:item.path error:NULL][NSFileSize]
-                       unsignedLongLongValue];
+                    ? WQMAppsSupportAllocatedBytes(item.path)
+                    : WQMAppsSupportAllocatedBytes(item.path);
                 total += item.bytes;
                 [items addObject:item];
             }

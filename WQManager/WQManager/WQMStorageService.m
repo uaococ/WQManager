@@ -71,7 +71,7 @@ BOOL WQMStorageReasonIsSafetyBackup(NSString *reason)
         NSArray<NSString *> *children = [fm contentsOfDirectoryAtPath:bundlePath error:nil] ?: @[];
         for (NSString *child in children) {
             NSString *path = [bundlePath stringByAppendingPathComponent:child];
-            unsigned long long bytes = WQMAppsSupportTreeSize(path);
+            unsigned long long bytes = WQMAppsSupportAllocatedBytes(path);
             if ([child hasPrefix:@"."]) {
                 breakdown.incompleteBytes += bytes;
                 breakdown.incompleteCount += 1;
@@ -94,7 +94,7 @@ BOOL WQMStorageReasonIsSafetyBackup(NSString *reason)
     }
 
     for (NSString *path in [self stagingLeftovers]) {
-        breakdown.incompleteBytes += WQMAppsSupportTreeSize(path);
+        breakdown.incompleteBytes += WQMAppsSupportAllocatedBytes(path);
         breakdown.incompleteCount += 1;
     }
     NSString *temporaryRoot = [self temporaryRoot];
@@ -102,7 +102,7 @@ BOOL WQMStorageReasonIsSafetyBackup(NSString *reason)
     for (NSString *name in temporaryNames) {
         if (![self isTemporaryDirectoryName:name]) continue;
         NSString *path = [temporaryRoot stringByAppendingPathComponent:name];
-        breakdown.temporaryBytes += WQMAppsSupportTreeSize(path);
+        breakdown.temporaryBytes += WQMAppsSupportAllocatedBytes(path);
         breakdown.temporaryCount += 1;
     }
 
@@ -112,14 +112,14 @@ BOOL WQMStorageReasonIsSafetyBackup(NSString *reason)
             BOOL isBackup = [name.pathExtension caseInsensitiveCompare:@"wqbackup"] == NSOrderedSame;
             BOOL isIncoming = [name hasPrefix:@"."] && [name hasSuffix:@".incoming"];
             if (!isBackup && !isIncoming) continue;
-            breakdown.temporaryBytes += WQMAppsSupportTreeSize(
+            breakdown.temporaryBytes += WQMAppsSupportAllocatedBytes(
                 [inbox stringByAppendingPathComponent:name]);
             breakdown.temporaryCount += 1;
         }
     }
 
     NSString *cacheRoot = [self cacheRoot];
-    if (cacheRoot.length) breakdown.cacheBytes = WQMAppsSupportTreeSize(cacheRoot);
+    if (cacheRoot.length) breakdown.cacheBytes = WQMAppsSupportAllocatedBytes(cacheRoot);
     return breakdown;
 }
 
@@ -132,7 +132,7 @@ BOOL WQMStorageReasonIsSafetyBackup(NSString *reason)
     __block NSError *firstError = nil;
     __block unsigned long long freedTotal = 0;
     BOOL (^removePath)(NSString *) = ^BOOL(NSString *path) {
-        unsigned long long size = WQMAppsSupportTreeSize(path);
+        unsigned long long size = WQMAppsSupportAllocatedBytes(path);
         NSError *removeError = nil;
         if ([fm removeItemAtPath:path error:&removeError]) {
             freedTotal += size;
@@ -269,7 +269,7 @@ BOOL WQMStorageReasonIsSafetyBackup(NSString *reason)
             for (NSUInteger index = keep; index < group.count; index++) {
                 WQMBackupRecord *record = group[index];
                 if ([protected containsObject:record.path.stringByStandardizingPath]) continue;
-                freed += WQMAppsSupportTreeSize(record.path);
+                freed += WQMAppsSupportAllocatedBytes(record.path);
                 if ([WQMBackupStore removeBackupAtPath:record.path error:nil]) removed += 1;
             }
         }

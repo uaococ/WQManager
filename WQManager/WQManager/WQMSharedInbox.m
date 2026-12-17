@@ -179,7 +179,7 @@ NSString *WQMSharedAppGroupIdentifier(void)
         NSDate *modified = attributes[NSFileModificationDate];
         if (![modified isKindOfClass:NSDate.class]) continue;
         if (maxAge > 0 && -modified.timeIntervalSinceNow < maxAge) continue;
-        unsigned long long size = WQMAppsSupportTreeSize(path);
+        unsigned long long size = WQMAppsSupportAllocatedBytes(path);
         if ([fm removeItemAtPath:path error:nil]) { removed++; freed += size; }
     }
     if (freedBytes) *freedBytes = freed;

@@ -51,6 +51,16 @@ static BOOL WQBulkReadRecord(const char *record, WQBulkEntry *entry)
     if (entry->type == WQBulkTypeRegular) {
         if (!(returned.fileattr & ATTR_FILE_DATALENGTH)) { entry->error = EINVAL; return YES; }
         memcpy(&entry->size, cursor, sizeof(off_t));
+        cursor += sizeof(off_t);
+        // ATTR_FILE_ALLOCSIZE packs after ATTR_FILE_DATALENGTH (bit order).
+        // A file system that does not report it falls back to logical size.
+        if (returned.fileattr & ATTR_FILE_ALLOCSIZE) {
+            off_t allocated = 0;
+            memcpy(&allocated, cursor, sizeof(off_t));
+            entry->allocatedSize = allocated > 0 ? (unsigned long long)allocated : 0;
+        } else {
+            entry->allocatedSize = entry->size > 0 ? (unsigned long long)entry->size : 0;
+        }
     }
     return YES;
 }
@@ -89,6 +99,7 @@ static int WQBulkListOneByOne(int fd, BOOL (^visit)(const WQBulkEntry *entry))
             entry.device = st.st_dev;
             entry.inode = st.st_ino;
             entry.size = S_ISREG(st.st_mode) ? st.st_size : 0;
+            entry.allocatedSize = S_ISREG(st.st_mode) ? WQMAllocatedBytesForStat(&st) : 0;
             entry.modified = st.st_mtimespec;
             entry.changed = st.st_ctimespec;
         }
@@ -106,7 +117,7 @@ int WQBulkList(int fd, BOOL (^visit)(const WQBulkEntry *entry))
         .bitmapcount = ATTR_BIT_MAP_COUNT,
         .commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_ERROR | ATTR_CMN_DEVID |
                       ATTR_CMN_OBJTYPE | ATTR_CMN_MODTIME | ATTR_CMN_CHGTIME | ATTR_CMN_FILEID,
-        .fileattr = ATTR_FILE_DATALENGTH,
+        .fileattr = ATTR_FILE_DATALENGTH | ATTR_FILE_ALLOCSIZE,
     };
     // 64 KB: 256 KB measured no faster on a device (docs/SCAN_INDEX_PLAN.md §9.1).
     static const size_t kBufferSize = 64 * 1024;
@@ -186,7 +197,7 @@ static void WQBulkMeasureWalk(int fd, WQBulkMeasureState *state, BOOL (^shouldSt
         }
         if (entry->error) { state->limited = YES; return YES; }
         if (entry->type == WQBulkTypeRegular) {
-            state->bytes += (unsigned long long)MAX(0, entry->size);
+            state->bytes += entry->allocatedSize;
         } else if (entry->type == WQBulkTypeDirectory) {
             NSMutableData *name = [NSMutableData dataWithBytes:entry->name length:entry->nameLength];
             [name appendBytes:"" length:1];

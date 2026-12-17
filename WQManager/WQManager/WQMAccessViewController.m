@@ -157,7 +157,13 @@
         }
         NSArray<NSString *> *roots = [WQMExtraTools tokenCoveredRoots];
         NSUInteger saved = [WQMExtraTools savedTokenCount];
-        content.textProperties.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular];
+        content.textProperties.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
+        if (roots.count) {
+            // One line per activated path, shrinking a little if needed.
+            content.textProperties.numberOfLines = 1;
+            content.textProperties.adjustsFontSizeToFitWidth = YES;
+            content.textProperties.minimumScaleFactor = 0.8;
+        }
         content.textProperties.color = WQMTheme.textSecondaryColor;
         if (roots.count) {
             content.text = roots[indexPath.row];

@@ -13,6 +13,7 @@
 #import "WQLaunchServices.h"
 #import "WQMAppModel.h"
 #import "WQMFilePreviewViewController.h"
+#import "WQMFileAccessMark.h"
 #import "WQMLanguageManager.h"
 #import "WQMCacheService.h"
 #import "WQMOperationStore.h"
@@ -282,6 +283,17 @@ BOOL wqm_token_covers_path(NSString *path)
     NSData *data = wq_read(path, maxBytes, NULL);
     if (borrowed) wq_grant_release(path.stringByDeletingLastPathComponent);
     return data;
+}
+
++ (BOOL)isReadOnlyPath:(NSString *)path
+{
+    if (!path.length) return YES;
+    if ([WQMSafetyPolicy isProtectedSystemPath:path] || wq_is_backup_storage_path(path)) return YES;
+    NSString *directory = path.stringByDeletingLastPathComponent;
+    BOOL borrowed = wq_grant_acquire(directory);
+    BOOL readOnly = WQMPathIsReadOnly(path);
+    if (borrowed) wq_grant_release(directory);
+    return readOnly;
 }
 
 + (BOOL)writeData:(NSData *)data toPath:(NSString *)path error:(NSString **)error
@@ -850,6 +862,7 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
 @implementation WQMTextEditorViewController {
     NSString *_path;
     UITextView *_textView;
+    UILabel *_readOnlyLabel;
     NSStringEncoding _encoding;
 }
 
@@ -869,7 +882,7 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
     self.view.backgroundColor = WQMTheme.canvasColor;
     _textView = [UITextView new];
     _textView.translatesAutoresizingMaskIntoConstraints = NO;
-    _textView.editable = YES;
+    _textView.editable = NO; // until the file is known writable
     _textView.backgroundColor = WQMTheme.canvasColor;
     _textView.textColor = WQMTheme.textPrimaryColor;
     _textView.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular];
@@ -882,11 +895,36 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
         [_textView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [_textView.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
     ]];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-        initWithTitle:WQML(@"EDITOR_SAVE", @"保存") style:UIBarButtonItemStyleDone
-               target:self action:@selector(saveTapped)];
+    _readOnlyLabel = [UILabel new];
+    _readOnlyLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _readOnlyLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    _readOnlyLabel.textColor = WQMTheme.textSecondaryColor;
+    _readOnlyLabel.textAlignment = NSTextAlignmentCenter;
+    _readOnlyLabel.text = WQML(@"FILE_READ_ONLY", @"只读");
+    _readOnlyLabel.hidden = YES;
+    [self.view addSubview:_readOnlyLabel];
+    [NSLayoutConstraint activateConstraints:@[
+        [_readOnlyLabel.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:6],
+        [_readOnlyLabel.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+    ]];
 
     NSString *path = _path;
+    __weak typeof(self) weakCheck = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL readOnly = [WQMExtraTools isReadOnlyPath:path];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakCheck) self = weakCheck;
+            if (!self) return;
+            if (readOnly) {
+                self->_readOnlyLabel.hidden = NO;
+                return;
+            }
+            self->_textView.editable = YES;
+            self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+                initWithTitle:WQML(@"EDITOR_SAVE", @"保存") style:UIBarButtonItemStyleDone
+                       target:self action:@selector(saveTapped)];
+        });
+    });
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSData *data = [WQMExtraTools readDataAtPath:path maxBytes:2 * 1024 * 1024];
@@ -941,9 +979,11 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
 @property (nonatomic, strong) id node;
 @property (nonatomic) NSPropertyListFormat format;
 @property (nonatomic, copy) void (^saveHandler)(void);
+@property (nonatomic) BOOL readOnly;
 - (instancetype)initWithPath:(NSString *)path root:(id)root node:(id)node
                       format:(NSPropertyListFormat)format
-                 saveHandler:(void (^)(void))saveHandler title:(NSString *)title;
+                 saveHandler:(void (^)(void))saveHandler title:(NSString *)title
+                    readOnly:(BOOL)readOnly;
 @end
 
 static id WQMMutablePlistCopy(id object)
@@ -969,6 +1009,7 @@ static id WQMMutablePlistCopy(id object)
     self = [super initWithStyle:UITableViewStylePlain];
     if (self) {
         _path = [path copy];
+        _readOnly = YES; // until the file is known writable
         self.title = path.lastPathComponent;
     }
     return self;
@@ -977,6 +1018,7 @@ static id WQMMutablePlistCopy(id object)
 - (instancetype)initWithPath:(NSString *)path root:(id)root node:(id)node
                       format:(NSPropertyListFormat)format
                  saveHandler:(void (^)(void))saveHandler title:(NSString *)title
+                    readOnly:(BOOL)readOnly
 {
     self = [super initWithStyle:UITableViewStylePlain];
     if (self) {
@@ -985,6 +1027,7 @@ static id WQMMutablePlistCopy(id object)
         _node = node;
         _format = format;
         _saveHandler = [saveHandler copy];
+        _readOnly = readOnly;
         self.title = title;
     }
     return self;
@@ -999,12 +1042,54 @@ static id WQMMutablePlistCopy(id object)
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 60;
     self.tableView.contentInset = UIEdgeInsetsMake(12, 0, 12, 0);
-    if (_saveHandler || !_node) {
-        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-            initWithTitle:WQML(@"EDITOR_SAVE", @"保存") style:UIBarButtonItemStyleDone
-                   target:self action:@selector(saveTapped)];
+    if (_node) {
+        // Child page: save entry only when the file is writable. The
+        // root check may not have landed before drilling in, so check
+        // here too rather than trust the copied flag.
+        NSString *checkPath = _path;
+        __weak typeof(self) weakCheck = self;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            BOOL readOnly = [WQMExtraTools isReadOnlyPath:checkPath];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(weakCheck) self = weakCheck;
+                if (!self) return;
+                self->_readOnly = readOnly;
+                if (!readOnly) {
+                    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+                        initWithTitle:WQML(@"EDITOR_SAVE", @"保存") style:UIBarButtonItemStyleDone
+                               target:self action:@selector(saveTapped)];
+                }
+            });
+        });
+        return;
     }
-    if (_node) return;
+    // Root page: no save entry until the file is known writable; a
+    // read-only plist shows 只读 in the header instead.
+    {
+        NSString *checkPath = _path;
+        __weak typeof(self) weakCheck = self;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            BOOL readOnly = [WQMExtraTools isReadOnlyPath:checkPath];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(weakCheck) self = weakCheck;
+                if (!self) return;
+                self->_readOnly = readOnly;
+                if (readOnly) {
+                    UILabel *label = [UILabel new];
+                    label.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+                    label.textColor = WQMTheme.textSecondaryColor;
+                    label.textAlignment = NSTextAlignmentCenter;
+                    label.text = WQML(@"FILE_READ_ONLY", @"只读");
+                    label.frame = CGRectMake(0, 0, self.tableView.bounds.size.width, 28);
+                    self.tableView.tableHeaderView = label;
+                } else {
+                    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
+                        initWithTitle:WQML(@"EDITOR_SAVE", @"保存") style:UIBarButtonItemStyleDone
+                               target:self action:@selector(saveTapped)];
+                }
+            });
+        });
+    }
     NSString *path = _path;
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -1106,11 +1191,12 @@ static id WQMMutablePlistCopy(id object)
         __weak typeof(self) weakSelf = self;
         WQMPlistEditorViewController *child = [[WQMPlistEditorViewController alloc]
             initWithPath:_path root:_root node:value format:_format
-             saveHandler:^{ [weakSelf saveTapped]; } title:[key description]];
+             saveHandler:^{ [weakSelf saveTapped]; } title:[key description]
+                readOnly:_readOnly];
         [self.navigationController pushViewController:child animated:YES];
         return;
     }
-    if ([value isKindOfClass:NSData.class] || [value isKindOfClass:NSDate.class]) {
+    if (_readOnly || [value isKindOfClass:NSData.class] || [value isKindOfClass:NSDate.class]) {
         WQMShowMessage(self, [key description], [value description]);
         return;
     }
