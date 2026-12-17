@@ -10,12 +10,56 @@
 #import "WQMNavigationTitle.h"
 #import "WQMTheme.h"
 #import <limits.h>
+#import <stdatomic.h>
 #import <stdlib.h>
 #import <sys/stat.h>
 #import <unistd.h>
 
 static NSString *const kWQMGoToPathRecentKey = @"WQMGoToPathRecentPaths";
 static const NSUInteger kWQMGoToPathRecentLimit = 20;
+
+/// One folder listing, cached briefly, with no grant asked up front.
+///
+/// Every keystroke used to borrow a sandbox grant for the folder
+/// being typed and then list it; wq_list asks for a grant again when
+/// the plain listing is refused, and grant failures are not cached
+/// in WQAccess ("failures are retried next time"), all serialized
+/// behind one grant lock. Typing a multi-level path therefore queued
+/// a chain of grant queries and failure retries, and the newest
+/// input waited behind every stale one.
+///
+/// So: list plainly first (wq_list itself asks for a grant only when
+/// the plain listing is refused), and reuse the result for a few
+/// seconds. Typing prefix letters in the same folder re-lists
+/// nothing and asks for no grant at all; a folder that cannot be
+/// listed is remembered briefly too, so its failure is not retried
+/// on every character. The cache is dropped when the page appears,
+/// so entering the page always lists fresh.
+static NSMutableDictionary<NSString *, NSArray *> *gWQMListCache;
+static NSArray<NSString *> *WQMListFolder(NSString *folder)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ gWQMListCache = [NSMutableDictionary new]; });
+    @synchronized (gWQMListCache) {
+        NSArray *hit = gWQMListCache[folder];
+        if (hit) {
+            NSTimeInterval age = -[hit[0] timeIntervalSinceNow];
+            BOOL failed = hit[1] == NSNull.null;
+            if (age < (failed ? 2.0 : 5.0)) return failed ? nil : hit[1];
+        }
+    }
+    NSArray<NSString *> *names = wq_list(folder, NULL);
+    @synchronized (gWQMListCache) {
+        gWQMListCache[folder] = @[NSDate.date, names ?: NSNull.null];
+    }
+    return names;
+}
+
+static void WQMListCacheClear(void)
+{
+    if (!gWQMListCache) return;
+    @synchronized (gWQMListCache) { [gWQMListCache removeAllObjects]; }
+}
 
 /// The actual on-disk spelling of `path`, component case corrected.
 ///
@@ -53,11 +97,9 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
     if (!name.length) return path;
 
     NSString *resolved = nil;
-    // List a folder under its own borrow and match `name` in it.
+    // List a folder (cached, no grant up front) and match `name` in it.
     NSString * (^matchIn)(NSString *) = ^NSString *(NSString *folder) {
-        BOOL borrowed = wq_grant_acquire(folder);
-        NSArray<NSString *> *names = wq_list(folder, NULL);
-        if (borrowed) wq_grant_release(folder);
+        NSArray<NSString *> *names = WQMListFolder(folder);
         if (!names) return nil;
         for (NSString *entry in names) {
             if ([entry isEqualToString:name]) return [folder stringByAppendingPathComponent:entry];
@@ -121,7 +163,10 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
     /// Suggestion rows: @{name, path, directory}.
     NSArray<NSDictionary<NSString *, id> *> *_suggestions;
     NSArray<NSString *> *_recent;
-    NSUInteger _suggestionGeneration;
+    // Atomic: read on the suggestion queue to abandon stale work
+    // before it asks for any grant, written on the main thread.
+    _Atomic(NSUInteger) _suggestionGeneration;
+    dispatch_queue_t _suggestionQueue;
 }
 
 - (instancetype)initWithOpenPath:(void (^)(NSString *))openPath
@@ -131,6 +176,8 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
         _openPath = [openPath copy];
         _suggestions = @[];
         _recent = [self loadRecent];
+        _suggestionQueue = dispatch_queue_create("wqmanager.go-to-path.suggestions",
+                                                 DISPATCH_QUEUE_SERIAL);
     }
     return self;
 }
@@ -166,6 +213,7 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
+    WQMListCacheClear();
     _recent = [self loadRecent];
     [self.tableView reloadData];
 }
@@ -252,7 +300,7 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
 - (void)fieldChanged
 {
     NSString *typed = [self typedPath];
-    NSUInteger generation = ++_suggestionGeneration;
+    NSUInteger generation = atomic_fetch_add(&_suggestionGeneration, 1) + 1;
     if (!typed.length) {
         _suggestions = @[];
         [self.tableView reloadData];
@@ -274,16 +322,26 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
         prefix = typed.lastPathComponent;
     }
     __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        // Suggestions come from the real folder being typed, under the
-        // same grant browsing it would take. No grant, no suggestions —
-        // never an error for a folder that simply cannot be listed.
+    // Latest input first: wait a beat for typing to settle, then run
+    // one listing at a time on a serial queue. A superseded input is
+    // abandoned before it resolves or lists anything, so it never
+    // queues grant work ahead of the newest text.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || generation != atomic_load(&self->_suggestionGeneration)) return;
+        dispatch_async(self->_suggestionQueue, ^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self || generation != atomic_load(&self->_suggestionGeneration)) return;
+        // Suggestions come from the real folder being typed. No
+        // listing, no suggestions — never an error for a folder that
+        // simply cannot be listed.
         NSMutableArray<NSDictionary<NSString *, id> *> *rows = [NSMutableArray new];
-        // Borrow and list under the folder's real spelling, not the
-        // typed one: "dcim" must list DCIM (see WQMActualCasePath).
+        // List under the folder's real spelling, not the typed one:
+        // "dcim" must list DCIM (see WQMActualCasePath).
         NSString *folder = WQMActualCasePath(parent, 0);
-        BOOL borrowed = wq_grant_acquire(folder);
-        NSArray<NSString *> *names = wq_list(folder, NULL);
+        if (generation != atomic_load(&self->_suggestionGeneration)) return;
+        NSArray<NSString *> *names = WQMListFolder(folder);
         for (NSString *name in names) {
             if (prefix.length &&
                 [name rangeOfString:prefix
@@ -291,7 +349,7 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
                 continue;
             }
             NSString *path = [folder stringByAppendingPathComponent:name];
-            // Plain lstat under the parent's borrow, never wq_stat: that
+            // Plain lstat, never wq_stat: that
             // retries a grant query per denied entry, so listing a whole
             // folder (empty prefix after "/") could stall on entries that
             // cannot be read. Unreadable entries are simply not shown.
@@ -309,7 +367,6 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
             [rows addObject:@{@"name": name, @"path": path, @"directory": @(directory),
                               @"matchLength": @(prefix.length)}];
         }
-        if (borrowed) wq_grant_release(folder);
         [rows sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
             BOOL aDir = [a[@"directory"] boolValue];
             BOOL bDir = [b[@"directory"] boolValue];
@@ -319,9 +376,10 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
         // Every readable entry is listed, folders first; no cap.
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
-            if (!self || generation != self->_suggestionGeneration) return;
+            if (!self || generation != atomic_load(&self->_suggestionGeneration)) return;
             self->_suggestions = rows;
             [UIView performWithoutAnimation:^{ [self.tableView reloadData]; }];
+        });
         });
     });
 }
