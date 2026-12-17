@@ -10,6 +10,7 @@
     BOOL _checking;
     NSUInteger _checkGeneration;
     BOOL _hasAppeared;
+    BOOL _leftPage;
 }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad
@@ -26,6 +27,12 @@
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
+    // A cancelled interactive pop fires viewWillAppear again although
+    // the page never left; re-checking then makes the path card's batch
+    // update deform its corners as the page settles. Only a first entry
+    // or a return after truly leaving re-checks.
+    if (_hasAppeared && !_leftPage) return;
+    _leftPage = NO;
     // Every entry re-checks all five rows from scratch; never show the
     // previous entry's saved state while checking.
     _environment = nil;
@@ -49,6 +56,11 @@
     [super viewDidAppear:animated];
     _hasAppeared = YES;
 }
+- (void)viewDidDisappear:(BOOL)animated
+{
+    [super viewDidDisappear:animated];
+    _leftPage = YES;
+}
 // Update in place: sections 0/1 keep their row counts, so visible cells are
 // reconfigured directly; only section 2 changes row count (checking row ->
 // one row per activated path), handled with a local batch update. A
@@ -67,6 +79,9 @@
         UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:indexPath];
         if (cell) [self configureCell:cell indexPath:indexPath];
     }
+    // No animation: the row-count change must not deform the grouped
+    // card's corners while a transition is settling.
+    [UIView performWithoutAnimation:^{
     [self.tableView performBatchUpdates:^{
         if (newRows > oldRows) {
             NSMutableArray<NSIndexPath *> *insert = [NSMutableArray array];
@@ -88,6 +103,7 @@
             [self.tableView reloadRowsAtIndexPaths:reload
                                   withRowAnimation:UITableViewRowAnimationNone];
     } completion:nil];
+    }];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section

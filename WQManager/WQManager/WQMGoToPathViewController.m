@@ -10,10 +10,10 @@
 #import "WQMNavigationTitle.h"
 #import "WQMTheme.h"
 #import <sys/stat.h>
+#import <unistd.h>
 
 static NSString *const kWQMGoToPathRecentKey = @"WQMGoToPathRecentPaths";
 static const NSUInteger kWQMGoToPathRecentLimit = 20;
-static const NSUInteger kWQMGoToPathSuggestionLimit = 100;
 
 @interface WQMGoToPathViewController () <UITextFieldDelegate>
 @end
@@ -187,6 +187,9 @@ static const NSUInteger kWQMGoToPathSuggestionLimit = 100;
             if (lstat(path.fileSystemRepresentation, &st) != 0) continue;
             BOOL directory = S_ISDIR(st.st_mode);
             if (!directory && !S_ISREG(st.st_mode)) continue;
+            // Readable entries only: what cannot be read is not shown.
+            if (access(path.fileSystemRepresentation,
+                       directory ? (R_OK | X_OK) : R_OK) != 0) continue;
             [rows addObject:@{@"name": name, @"path": path, @"directory": @(directory),
                               @"matchLength": @(prefix.length)}];
         }
@@ -197,12 +200,11 @@ static const NSUInteger kWQMGoToPathSuggestionLimit = 100;
             if (aDir != bDir) return aDir ? NSOrderedAscending : NSOrderedDescending;
             return [a[@"name"] localizedStandardCompare:b[@"name"]];
         }];
-        NSArray *limited = rows.count > kWQMGoToPathSuggestionLimit
-            ? [rows subarrayWithRange:NSMakeRange(0, kWQMGoToPathSuggestionLimit)] : rows;
+        // Every readable entry is listed, folders first; no cap.
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
             if (!self || generation != self->_suggestionGeneration) return;
-            self->_suggestions = limited;
+            self->_suggestions = rows;
             [self.tableView reloadData];
         });
     });
