@@ -800,7 +800,7 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
             break;
         }
         case WQMSettingsRowIndex:
-            title = @"清除索引和缓存";
+            title = @"清除索引和图标缓存";
             symbol = @"bolt.horizontal.circle";
             opens = NO;
             break;
@@ -842,7 +842,7 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
         [WQMAppCache clear];
         [WQMAppIconService clearCache];
         [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
-        [WQMAlertPresenter showToast:@"已清除索引和缓存"];
+        [WQMAlertPresenter showToast:@"已清除索引和图标缓存"];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
