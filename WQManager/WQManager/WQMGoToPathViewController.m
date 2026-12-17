@@ -146,10 +146,17 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 56;
     self.tableView.sectionHeaderTopPadding = 0;
+    self.tableView.estimatedSectionHeaderHeight = 38;
     self.tableView.contentInset = UIEdgeInsetsMake(0, 0, 82, 0);
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     self.tableView.accessibilityIdentifier = @"go-to-path.table";
-    [self.tableView registerClass:UITableViewCell.class forCellReuseIdentifier:@"go-to-path"];
+    // Suggestion rows (one small line) and recent rows (name + path)
+    // have different heights. Sharing one reuse identifier let a
+    // short suggestion cell be reused as a tall recent cell (and the
+    // other way round) on reload, so the two sections overlapped and
+    // flickered while typing. Keep their reuse pools apart.
+    [self.tableView registerClass:UITableViewCell.class forCellReuseIdentifier:@"go-to-path-suggestion"];
+    [self.tableView registerClass:UITableViewCell.class forCellReuseIdentifier:@"go-to-path-recent"];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
         initWithTitle:WQML(@"GO_TO_PATH_OPEN", @"打开") style:UIBarButtonItemStylePlain
                target:self action:@selector(openTapped)];
@@ -255,7 +262,7 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
     // so a slow listing never leaves the previous level's suggestion
     // (e.g. DCIM itself) showing under "…/dcim/".
     _suggestions = @[];
-    [self.tableView reloadData];
+    [UIView performWithoutAnimation:^{ [self.tableView reloadData]; }];
     NSString *parent;
     NSString *prefix;
     if ([typed hasSuffix:@"/"]) {
@@ -314,7 +321,7 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
             __strong typeof(weakSelf) self = weakSelf;
             if (!self || generation != self->_suggestionGeneration) return;
             self->_suggestions = rows;
-            [self.tableView reloadData];
+            [UIView performWithoutAnimation:^{ [self.tableView reloadData]; }];
         });
     });
 }
@@ -389,6 +396,15 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
     return (NSInteger)(section == 0 ? _suggestions.count : _recent.count);
 }
 
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section
+{
+    // An empty section has no header at all. Without this the table
+    // kept a default header height for the empty 建议 section, and
+    // 最近路径 slid under it while suggestions came and went.
+    BOOL empty = section == 0 ? !_suggestions.count : !_recent.count;
+    return empty ? 0 : UITableViewAutomaticDimension;
+}
+
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section
 {
     BOOL suggestions = section == 0;
@@ -427,8 +443,11 @@ static NSString *WQMActualCasePath(NSString *path, NSUInteger depth)
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
 {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"go-to-path"
-                                                            forIndexPath:indexPath];
+    UITableViewCell *cell = [tableView
+        dequeueReusableCellWithIdentifier:indexPath.section == 0
+                                              ? @"go-to-path-suggestion"
+                                              : @"go-to-path-recent"
+                              forIndexPath:indexPath];
     UIListContentConfiguration *content = cell.defaultContentConfiguration;
     cell.backgroundColor = UIColor.clearColor;
     cell.accessoryView = nil;
