@@ -1410,8 +1410,8 @@ static UIImage *WQMFallbackIcon(NSString *bundleIdentifier, NSString *displayNam
                      colorWithAlphaComponent:0.82];
     UIColor *text = [WQMTheme.textSecondaryColor resolvedColorWithTraitCollection:traits];
     const CGFloat side = 80;
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-    format.traitCollection = traits;
+    UIGraphicsImageRendererFormat *format =
+        [UIGraphicsImageRendererFormat formatForTraitCollection:traits];
     UIGraphicsImageRenderer *renderer =
         [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side)
                                                format:format];
