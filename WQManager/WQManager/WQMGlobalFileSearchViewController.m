@@ -4,13 +4,12 @@
 #import "WQBulkListing.h"
 #import "WQMPerf.h"
 #import "WQMAppModel.h"
-#import "WQMAlertPresenter.h"
 #import "WQMAppIconView.h"
-#import "WQMContainerAccess.h"
+#import "WQMContainerOverview.h"
+#import "WQLaunchServices.h"
 #import "WQMFileAudit.h"
 #import "WQMFileCatalog.h"
 #import "WQMFileOperationMenu.h"
-#import "WQMFilePreviewViewController.h"
 #import "WQMLanguageManager.h"
 #import "WQMLongOperationBanner.h"
 #import "WQMNavigationTitle.h"
@@ -799,24 +798,33 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
                     S_ISDIR(telegramStat.st_mode))
                     identifier = @"group.ph.telegra.Telegraph";
             }
-            // The owning app, when the group name names one: "group.<bundle
-            // id>", possibly with more after it. The longest matching bundle
-            // id wins, so a nested id is never taken for its parent.
-            WQMAppModel *owner = nil;
-            NSString *remainder = [identifier hasPrefix:@"group."]
-                ? [identifier substringFromIndex:@"group.".length] : nil;
-            for (NSString *bundle in appsByBundle) {
-                if (![remainder isEqualToString:bundle] &&
-                    ![remainder hasPrefix:[bundle stringByAppendingString:@"."]]) continue;
-                if (!owner || bundle.length > owner.bundleIdentifier.length)
-                    owner = appsByBundle[bundle];
+            // The owning app: first the shared-container mapping table (the
+            // same one the containers page uses, for groups named after a
+            // service or a family), then "group.<bundle id>", possibly with
+            // more after it. The longest matching bundle id wins, so a nested
+            // id is never taken for its parent.
+            NSString *mappedOwner = WQMContainerMappedOwner(identifier);
+            WQMAppModel *owner = mappedOwner ? appsByBundle[mappedOwner] : nil;
+            if (!owner) {
+                NSString *remainder = [identifier hasPrefix:@"group."]
+                    ? [identifier substringFromIndex:@"group.".length] : nil;
+                for (NSString *bundle in appsByBundle) {
+                    if (![remainder isEqualToString:bundle] &&
+                        ![remainder hasPrefix:[bundle stringByAppendingString:@"."]]) continue;
+                    if (!owner || bundle.length > owner.bundleIdentifier.length)
+                        owner = appsByBundle[bundle];
+                }
             }
+            NSString *ownerBundle = owner.bundleIdentifier ?: mappedOwner;
+            NSString *ownerName = owner.displayName
+                ?: (mappedOwner ? (wq_display_name(mappedOwner) ?: mappedOwner) : nil);
             // This build's own group is left out, like its own data container.
-            if ([owner.bundleIdentifier isEqualToString:NSBundle.mainBundle.bundleIdentifier])
+            if ([ownerBundle isEqualToString:NSBundle.mainBundle.bundleIdentifier])
                 continue;
             NSMutableDictionary *item = [@{@"path": path} mutableCopy];
             if (identifier.length) item[@"identifier"] = identifier;
-            if (owner) item[@"owner"] = owner;
+            if (ownerBundle.length) item[@"ownerBundle"] = ownerBundle;
+            if (ownerName.length) item[@"ownerName"] = ownerName;
             [items addObject:item];
             groupCount++;
         }
@@ -860,7 +868,6 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
                     }
                 }
             } else {
-                WQMAppModel *owner = item[@"owner"];
                 NSString *identifier = item[@"identifier"];
                 BOOL reused = NO;
                 WQMFileCatalog *catalog = [WQMFileIndex.shared catalogForSharedContainer:groupPath
@@ -868,9 +875,11 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
                                                                                    reused:&reused];
                 (void)reused;
                 if (catalog) {
+                    // Never fall back to the group id: an owner the mapping
+                    // table and the name rule both miss reads as unknown.
                     files = [WQMFileAudit filesFromCatalog:catalog
-                                                   appName:owner.displayName ?: identifier ?: groupPath.lastPathComponent
-                                          bundleIdentifier:owner.bundleIdentifier ?: identifier ?: @""
+                                                   appName:item[@"ownerName"] ?: WQML(@"UNKNOWN_APP", @"未知 App")
+                                          bundleIdentifier:item[@"ownerBundle"] ?: @""
                                              containerPath:groupPath includeCaches:NO];
                     for (WQMAuditFile *file in files) file.groupIdentifier = identifier;
                 }
@@ -1115,7 +1124,34 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (!_visibleFiles.count) return;
     WQMAuditFile *file = _visibleFiles[(NSUInteger)indexPath.row];
-    [self presentActionsForFile:file indexPath:indexPath];
+    [self openFolderForFile:file];
+}
+
+/// Swipe left: delete straight into the recycle bin, no confirmation. The
+/// deleter says so with the toast and haptic when it lands. A row with no
+/// access gets no swipe, matching its disabled long-press delete.
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
+        trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
+{
+    if (indexPath.row < 0 || (NSUInteger)indexPath.row >= _visibleFiles.count) return nil;
+    WQMAuditFile *file = _visibleFiles[(NSUInteger)indexPath.row];
+    if ([_noAccessPaths containsObject:file.absolutePath]) return nil;
+    __weak typeof(self) weakSelf = self;
+    UIContextualAction *delete = [UIContextualAction
+        contextualActionWithStyle:UIContextualActionStyleDestructive
+                            title:nil
+                          handler:^(__unused UIContextualAction *action,
+                                    __unused UIView *sourceView,
+                                    void (^completion)(BOOL)) {
+        completion(YES);
+        [weakSelf deleteFiles:@[file]];
+    }];
+    delete.image = [UIImage systemImageNamed:@"trash"];
+    UISwipeActionsConfiguration *config =
+        [UISwipeActionsConfiguration configurationWithActions:@[delete]];
+    // The button must be tapped: a careless full swipe deletes nothing.
+    config.performsFirstActionWithFullSwipe = NO;
+    return config;
 }
 
 /// Long press on a match: copy always, cut / rename only when the source may
@@ -1161,53 +1197,24 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     }];
 }
 
-- (void)presentActionsForFile:(WQMAuditFile *)file indexPath:(NSIndexPath *)indexPath
+/// Tapping a match goes straight to the folder it lives in; the long-press
+/// menu is unchanged.
+- (void)openFolderForFile:(WQMAuditFile *)file
 {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:file.relativePath.lastPathComponent
-                                                                  message:file.relativePath
-                                                           preferredStyle:UIAlertControllerStyleActionSheet];
-    BOOL shared = file.groupIdentifier.length > 0;
-    WQMAppModel *app = shared ? nil : _appsByBundle[file.bundleIdentifier];
-    [sheet addAction:[UIAlertAction actionWithTitle:WQML(@"PREVIEW", @"预览") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        if (shared) {
-            if (!wq_grant(file.containerPath)) {
-                [WQMAlertPresenter presentAlertWithTitle:WQML(@"FILE_CHANGED", @"变化")
-                                                     message:WQML(@"FILE_SCAN_FAILED", @"目录已变化或访问受限，请刷新应用列表后重试。")];
-                return;
-            }
-        } else if (app) {
-            int access = WQMOpenAppContainer(app);
-            if (access < 0) {
-                [WQMAlertPresenter presentAlertWithTitle:WQML(@"FILE_CHANGED", @"变化")
-                                                     message:WQML(@"FILE_SCAN_FAILED", @"目录已变化或访问受限，请刷新应用列表后重试。")];
-                return;
-            }
-            close(access);
-        }
-        WQMFilePreviewViewController *preview = [[WQMFilePreviewViewController alloc]
-            initWithFilePath:file.absolutePath name:file.relativePath.lastPathComponent];
-        [self.navigationController pushViewController:preview animated:YES];
-    }]];
-    if (shared) {
-        [sheet addAction:[UIAlertAction actionWithTitle:WQML(@"FILE_OPEN_FOLDER", @"打开所在目录") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            NSString *folder = file.relativePath.stringByDeletingLastPathComponent;
-            NSString *path = folder.length
-                ? [file.containerPath stringByAppendingPathComponent:folder] : file.containerPath;
-            WQMSpaceLensViewController *lens = [[WQMSpaceLensViewController alloc]
-                initWithPath:path title:file.appName];
-            [self.navigationController pushViewController:lens animated:YES];
-        }]];
-    } else if (app) {
-        [sheet addAction:[UIAlertAction actionWithTitle:WQML(@"FILE_OPEN_FOLDER", @"打开所在目录") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-            WQMSpaceLensViewController *lens = [[WQMSpaceLensViewController alloc]
-                initWithApp:app relativePath:file.relativePath.stringByDeletingLastPathComponent];
-            [self.navigationController pushViewController:lens animated:YES];
-        }]];
+    if (file.groupIdentifier.length) {
+        NSString *folder = file.relativePath.stringByDeletingLastPathComponent;
+        NSString *path = folder.length
+            ? [file.containerPath stringByAppendingPathComponent:folder] : file.containerPath;
+        WQMSpaceLensViewController *lens = [[WQMSpaceLensViewController alloc]
+            initWithPath:path title:file.appName];
+        [self.navigationController pushViewController:lens animated:YES];
+        return;
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:WQML(@"CANCEL", @"取消") style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.sourceView = self.tableView;
-    sheet.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:indexPath];
-    [self presentViewController:sheet animated:YES completion:nil];
+    WQMAppModel *app = _appsByBundle[file.bundleIdentifier];
+    if (!app) return;
+    WQMSpaceLensViewController *lens = [[WQMSpaceLensViewController alloc]
+        initWithApp:app relativePath:file.relativePath.stringByDeletingLastPathComponent];
+    [self.navigationController pushViewController:lens animated:YES];
 }
 
 @end
