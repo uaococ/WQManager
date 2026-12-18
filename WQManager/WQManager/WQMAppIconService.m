@@ -2091,23 +2091,15 @@ static void WQMAppIconRefreshSources(BOOL evictCachedIcons, WQMAppIconRefreshCom
     }
 }
 
-/// Exact bundle identifier only, plus SideStore's variable Team suffix.
+/// Exact bundle identifier, then name, then bundle-identifier prefix
+/// (matchPrefix covers a signing Team suffix appended after the
+/// original identifier, SideStore included).
 static NSString *WQMAppIconSourceIconURL(NSDictionary<NSString *, NSString *> *map,
                                          NSString *bundleIdentifier,
                                          NSString *displayName)
 {
     NSString *iconURL = map[bundleIdentifier];
     if (iconURL.length) return iconURL;
-    // Only SideStore's variable Team suffix is stripped, nothing else:
-    // progressive truncation matched other apps' icons.
-    static NSString *const kSideStorePrefix = @"com.SideStore.SideStore.";
-    if ([bundleIdentifier hasPrefix:kSideStorePrefix]) {
-        NSString *suffix = [bundleIdentifier substringFromIndex:kSideStorePrefix.length];
-        if (suffix.length && ![suffix containsString:@"."]) {
-            iconURL = map[@"com.SideStore.SideStore"];
-            if (iconURL.length) return iconURL;
-        }
-    }
     if (displayName.length) {
         NSString *key = [@"\x01name:" stringByAppendingString:displayName.lowercaseString];
         NSString *iconURL = map[key];
