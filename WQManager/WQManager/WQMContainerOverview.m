@@ -52,7 +52,7 @@ static BOOL WQMBundleIDIsNestedIn(NSString *candidate, NSString *parent)
 /// "group.<bundle id>" rule cannot name: the group is shared by a
 /// family, or named for a service rather than the app. Mapped groups
 /// count as name-inferred, like the exact rule's matches.
-static NSString *WQMContainerMappedOwner(NSString *identifier)
+NSString *WQMContainerMappedOwner(NSString *identifier)
 {
     static NSDictionary<NSString *, NSString *> *owners;
     static dispatch_once_t once;
