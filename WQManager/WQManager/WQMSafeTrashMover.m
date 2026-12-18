@@ -195,8 +195,8 @@ static BOOL WQMSafeTrashNeedsGrant(NSString *path)
 {
     if (!item.captured) return WQMSafeTrashOutcomeItemChanged;
     // Checked per item: an app can be launched while a long batch is moving.
-    // Not being able to tell is not the same as closed: nothing moves on a
-    // guess, only on the user's word that the apps are closed.
+    // Unknown counts as closed only when the caller confirms it; running
+    // always stops the move.
     switch ([self containerAppsState:container appsConfirmedClosed:appsConfirmedClosed]) {
         case WQMSafeTrashAppsRunning: return WQMSafeTrashOutcomeAppRunning;
         case WQMSafeTrashAppsUnknown: return WQMSafeTrashOutcomeAppStateUnknown;
