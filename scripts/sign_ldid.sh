@@ -44,6 +44,10 @@ EXEC="$APP/$NAME"
 
 write_entitlements() {
   local source="$1" destination="$2" executable="$3"
+  if [[ ! -f "$source" ]]; then
+    echo "declared entitlements file not found: $source" >&2
+    exit 1
+  fi
   if [[ -f "$source" ]]; then
     sed "s|group\\.mumu\\.wqmanager|$GROUP|g" "$source" > "$destination"
   else
@@ -62,10 +66,23 @@ PLIST
   fi
 
   ldid -S"$destination" "$executable"
-  if ! ldid -e "$executable" | grep -q "application-groups"; then
-    echo "entitlements missing after signing $executable" >&2
-    exit 1
-  fi
+  # Verify every entitlement key we meant to sign actually landed in the
+  # signature, including the exact App Group value. Grepping for the key
+  # name alone would pass with the wrong group or a dropped extra key.
+  local signed="$WORK/signed-entitlements.plist"
+  ldid -e "$executable" > "$signed"
+  python3 - "$destination" "$signed" "$GROUP" "$executable" <<'PYEOF'
+import plistlib, sys
+with open(sys.argv[1], 'rb') as f: want = plistlib.load(f)
+with open(sys.argv[2], 'rb') as f: got = plistlib.load(f)
+missing = [k for k in want if k not in got]
+groups = got.get('com.apple.security.application-groups') or []
+if missing or sys.argv[3] not in groups:
+    print(f"entitlement verification failed for {sys.argv[4]}: "
+          f"missing keys={missing} groups={groups}", file=sys.stderr)
+    sys.exit(1)
+print(f"    verified entitlements {sorted(got)} groups={groups}")
+PYEOF
 }
 
 echo "==> app group: $GROUP"
@@ -74,7 +91,8 @@ echo "==> app group: $GROUP"
 while IFS= read -r -d '' EXT; do
   EXT_EXEC="$EXT/$(basename "$EXT" .appex)"
   [[ -f "$EXT_EXEC" ]] || continue
-  EXT_SOURCE="$ROOT/$(basename "$EXT" | sed 's/\.appex$//').entitlements"
+  EXT_NAME="$(basename "$EXT" | sed 's/\.appex$//')"
+  EXT_SOURCE="$ROOT/WQManager/$EXT_NAME/$EXT_NAME.entitlements"
   write_entitlements "$EXT_SOURCE" "$WORK/extension-entitlements.plist" "$EXT_EXEC"
   echo "    signed $(basename "$EXT")"
 done < <(/usr/bin/find "$APP/PlugIns" -maxdepth 1 -name '*.appex' -print0 2>/dev/null)
