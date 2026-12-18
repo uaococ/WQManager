@@ -13,7 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) NSUInteger selectedIndex;
 /// Moves the pill without sending a value change.
 - (void)setSelectedIndex:(NSUInteger)selectedIndex animated:(BOOL)animated;
-/// Retitles one choice in place, e.g. "大文件 8".
+/// Retitles one choice in place, e.g. "全部 8".
 - (void)setTitle:(NSString *)title atIndex:(NSUInteger)index;
 /// The pill sits on white when the control is on the soft grey of a page,
 /// and on the page colour when it is inside a white card.

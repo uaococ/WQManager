@@ -181,10 +181,10 @@ static NSString *WQMToolsSignedBytes(long long change)
     [stack addArrangedSubview:[self changesCard]];
 
     [stack addArrangedSubview:[self sectionLabel:WQML(@"TOOLS_SECTION_SPACE", @"找空间")]];
-    [self addRow:[[WQMToolRow alloc] initWithTool:WQMToolLargeFiles
-        title:WQML(@"APP_TOOL_LARGE_FILES", @"大文件")
-        subtitle:WQML(@"TOOLS_LARGE_FILES_DETAIL", @"找最占地方的文件")
-        symbol:@"doc.on.doc" value:nil] to:stack identifier:@"tools.large-files"];
+    [self addRow:[[WQMToolRow alloc] initWithTool:WQMToolSearchFiles
+        title:WQML(@"APP_TOOL_SEARCH_FILES", @"搜索文件")
+        subtitle:WQML(@"TOOLS_SEARCH_DETAIL", @"按文件名搜所有 App")
+        symbol:@"magnifyingglass" value:nil] to:stack identifier:@"tools.search"];
 
     [stack addArrangedSubview:[self sectionLabel:WQML(@"TOOLS_SECTION_DATA", @"管数据")]];
     NSString *backups = _backupCount

@@ -4,7 +4,10 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface WQMFileAuditViewController : UITableViewController
+/// Searches user files across every accessible app container. The scan starts
+/// when the screen opens and reports matches while it is still running; typing
+/// only filters the files collected so far.
+@interface WQMGlobalFileSearchViewController : UITableViewController
 
 - (instancetype)initWithApps:(NSArray<WQMAppModel *> *)apps NS_DESIGNATED_INITIALIZER;
 - (instancetype)initWithStyle:(UITableViewStyle)style NS_UNAVAILABLE;

@@ -252,12 +252,12 @@ static NSString *WQMAppsUsedOfTotal(unsigned long long used, unsigned long long 
         [changeRow.trailingAnchor constraintEqualToAnchor:_changeButton.trailingAnchor],
     ]];
 
-    // The big figure itself is a button: tapping it opens Large Files.
+    // The big figure itself is a button: tapping it opens Search Files.
     _usedButton = [UIControl new];
     _usedButton.isAccessibilityElement = YES;
     _usedButton.accessibilityTraits = UIAccessibilityTraitButton;
-    _usedButton.accessibilityIdentifier = @"apps.large-files";
-    _usedButton.accessibilityLabel = WQML(@"APP_TOOL_LARGE_FILES", @"大文件");
+    _usedButton.accessibilityIdentifier = @"apps.search-files";
+    _usedButton.accessibilityLabel = WQML(@"APP_TOOL_SEARCH_FILES", @"搜索文件");
     _usedLabel.translatesAutoresizingMaskIntoConstraints = NO;
     _usedLabel.userInteractionEnabled = NO;
     [_usedButton addSubview:_usedLabel];
@@ -520,9 +520,9 @@ static NSString *WQMAppsUsedOfTotal(unsigned long long used, unsigned long long 
     _batchBackupTile = [[WQMAppsTile alloc] initWithSymbol:@"square.stack.3d.up"];
     _batchBackupTile.accessibilityIdentifier = @"apps.tile.batch-backup";
     _batchBackupTile.titleLabel.text = WQML(@"BATCH_BACKUP", @"批量备份");
-    _batchBackupTile.detailLabel.text = WQML(@"BATCH_BACKUP_DETAIL", @"一次备份多个");
+    _batchBackupTile.detailLabel.text = WQML(@"BATCH_BACKUP_DETAIL", @"一次多个");
     _batchBackupTile.accessibilityLabel = WQML(@"BATCH_BACKUP", @"批量备份");
-    _batchBackupTile.accessibilityValue = WQML(@"BATCH_BACKUP_DETAIL", @"一次备份多个");
+    _batchBackupTile.accessibilityValue = WQML(@"BATCH_BACKUP_DETAIL", @"一次多个");
 
     // One row of three, in the order chosen on the home screen. The two
     // container tiles (应用共享容器 / 系统共享容器, the long titles) are

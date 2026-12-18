@@ -45,29 +45,7 @@ typedef NS_ENUM(NSInteger, WQMFileSortOrder) {
                                containerPath:(NSString *)containerPath
                                 includeCaches:(BOOL)includeCaches;
 
-+ (NSArray<WQMAuditFile *> *)largeFiles:(NSArray<WQMAuditFile *> *)files
-                          minimumBytes:(unsigned long long)minimumBytes
-                                 limit:(NSUInteger)limit;
 
-/// Returns exact-size candidate groups inside one app. Files in different
-/// apps are never grouped because one app's copy cannot replace another's.
-/// This is deliberately only a first filter; callers must compare SHA-256
-/// content before presenting them as duplicates.
-+ (NSArray<NSArray<WQMAuditFile *> *> *)duplicateSizeBuckets:(NSArray<WQMAuditFile *> *)files
-                                                 minimumBytes:(unsigned long long)minimumBytes;
-
-+ (BOOL)fileVersion:(NSDictionary<NSString *, NSNumber *> *)version
-     matchesEntry:(WQMFileEntry *)entry;
-
-/// Stable identity of one audit file inside its app. Used for duplicate
-/// selection; two apps may hold the same relative path.
-+ (NSString *)duplicateSelectionKeyForFile:(WQMAuditFile *)file;
-
-/// YES when every confirmed duplicate group keeps at least one file out of the
-/// trash. Size buckets never span apps, so "one per group" always means
-/// "one per app".
-+ (BOOL)duplicateSelectionKeepsOnePerGroup:(NSArray<NSArray<WQMAuditFile *> *> *)groups
-                              selectedKeys:(NSSet<NSString *> *)selectedKeys;
 
 /// Case- and diacritic-insensitive match over the app name and relative path.
 /// Every whitespace-separated token must appear somewhere in that combined text,

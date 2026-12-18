@@ -3,7 +3,7 @@
 #import "WQMBackupQueueViewController.h"
 #import "WQMBackupSelectionViewController.h"
 #import "WQMFilesViewController.h"
-#import "WQMFileAuditViewController.h"
+#import "WQMGlobalFileSearchViewController.h"
 #import "WQMContainersViewController.h"
 #import "WQMSystemGroupViewController.h"
 #import "WQMToolsViewController.h"
@@ -138,7 +138,7 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
     [_summaryView.systemGroupTile addTarget:self action:@selector(showSystemGroup) forControlEvents:UIControlEventTouchUpInside];
     [_summaryView.appSharedTile addTarget:self action:@selector(showContainers) forControlEvents:UIControlEventTouchUpInside];
     [_summaryView.batchBackupTile addTarget:self action:@selector(showBackupQueue) forControlEvents:UIControlEventTouchUpInside];
-    [_summaryView.usedButton addTarget:self action:@selector(showFileAudit) forControlEvents:UIControlEventTouchUpInside];
+    [_summaryView.usedButton addTarget:self action:@selector(showGlobalSearch) forControlEvents:UIControlEventTouchUpInside];
     _summaryView.continuousScanMotion = YES;
     self.tableView.tableHeaderView = _summaryView;
     // The header is sized by hand in viewDidLayoutSubviews; rebuild its
@@ -1088,7 +1088,7 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
         switch (tool) {
             case WQMToolRecentGrowth: [self openRecentGrowth]; break;
             case WQMToolStorageChanges: [self showStorageChanges]; break;
-            case WQMToolLargeFiles: [self showFileAudit]; break;
+            case WQMToolSearchFiles: [self showGlobalSearch]; break;
             case WQMToolBatchBackup: [self showBackupQueue]; break;
             case WQMToolSharedData: [self showContainers]; break;
         }
@@ -1103,9 +1103,9 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
     [self.navigationController pushViewController:_batchController animated:YES];
 }
 
-- (void)showFileAudit
+- (void)showGlobalSearch
 {
-    [self.navigationController pushViewController:[[WQMFileAuditViewController alloc] initWithApps:_apps] animated:YES];
+    [self.navigationController pushViewController:[[WQMGlobalFileSearchViewController alloc] initWithApps:_apps] animated:YES];
 }
 
 - (void)showSystemGroup

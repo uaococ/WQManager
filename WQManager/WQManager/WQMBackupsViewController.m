@@ -180,10 +180,16 @@ static NSArray<UIColor *> *WQMBackupsSegmentColors(void)
 
     _valueLabel = [self labelWithFont:WQMScaledFont(34, UIFontWeightBold, UIFontTextStyleLargeTitle, 56)
                                 color:UIColor.labelColor];
+    // One line in every state, empty or not, so the card keeps the
+    // same four rows at the same height and font sizes.
+    _captionLabel.numberOfLines = 1;
+    _appsLabel.numberOfLines = 1;
+    _valueLabel.numberOfLines = 1;
     _valueLabel.accessibilityIdentifier = @"backups.usage";
     _bar = [WQMSegmentBarView new];
     _statusLabel = [self labelWithFont:WQMScaledFont(11.5, UIFontWeightRegular, UIFontTextStyleCaption1, 20)
                                  color:UIColor.secondaryLabelColor];
+    _statusLabel.numberOfLines = 1;
 
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[caption, _valueLabel, _bar, _statusLabel]];
     stack.axis = UILayoutConstraintAxisVertical;
@@ -267,7 +273,10 @@ static NSArray<UIColor *> *WQMBackupsSegmentColors(void)
     _appsLabel.text = groups.count ? [NSString stringWithFormat:WQML(@"BACKUPS_APP_COUNT", @"%lu 个 App"),
                                       (unsigned long)groups.count] : nil;
     BOOL showsSplit = total > 0;
-    _bar.hidden = !showsSplit;
+    // The bar is always there: with no backup data it is one full
+    // segment in the home bar's last, very light grey (systemGray3),
+    // so the empty card has the same four rows as a filled one.
+    if (!showsSplit) [_bar setFractions:@[@1] colors:@[UIColor.systemGray3Color]];
     if (!count || !total) {
         // Words or a bare count: nothing to count up.
         [_counter stop];
@@ -277,7 +286,7 @@ static NSArray<UIColor *> *WQMBackupsSegmentColors(void)
     if (!count) {
         _valueLabel.attributedText = nil;
         _valueLabel.text = WQML(@"BACKUPS_EMPTY_TITLE", @"还没有备份");
-        _valueLabel.font = WQMScaledFont(24, UIFontWeightBold, UIFontTextStyleTitle1, 44);
+        _valueLabel.font = WQMScaledFont(34, UIFontWeightBold, UIFontTextStyleLargeTitle, 56);
         _statusLabel.attributedText = nil;
         _statusLabel.text = WQML(@"BACKUPS_EMPTY_DETAIL", @"还没有备份。可在“应用”页面选择 App 创建。");
         _valueLabel.accessibilityLabel = _valueLabel.text;
@@ -371,7 +380,7 @@ static NSArray<UIColor *> *WQMBackupsSegmentColors(void)
         _targetBytes = -1;
         [self countToBytes:bytes count:count duration:0.95 animated:YES];
     }
-    if (!_bar.isHidden) WQMMotionReveal(_bar, 0.9, 0.14);
+    WQMMotionReveal(_bar, 0.9, 0.14);
     // The status line follows the bar.
     NSUInteger line = 0;
     for (UILabel *label in @[_statusLabel]) {
