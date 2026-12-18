@@ -1,0 +1,25 @@
+name: Publish WQManager 169 temp
+on: workflow_dispatch
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build 169 artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p artifact
+          gh run download 50243322784 --repo "$GITHUB_REPOSITORY" --name WQManager-v0.7.1-20261218.169-unsigned --dir artifact
+          ls -l artifact
+          echo "62aa5221815dd04dd344d5777a1c6528190f22b0b1fd28da0a856081d35f44a8  artifact/WQManager-v0.7.1-20261218.169-unsigned.ipa" | sha256sum -c -
+          test "$(stat -c%s artifact/WQManager-v0.7.1-20261218.169-unsigned.ipa)" = 994079
+      - name: Replace latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" || true
+          gh release create latest artifact/WQManager-v0.7.1-20261218.169-unsigned.ipa --repo "$GITHUB_REPOSITORY" --target 8194916e4ed28b037a20798c45c228af053295d1 --title "WQManager 0.7.1-20261218.169" --notes "uaococ fork build. 48-item audit fixes and App Group entitlement packaging fix. ldid-signed IPA; re-sign before installing."
