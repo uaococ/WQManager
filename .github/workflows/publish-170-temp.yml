@@ -1,0 +1,27 @@
+name: Publish WQ 170 temp
+on: workflow_dispatch
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: WQManager-v0.7.1-20261218.170-unsigned
+          run-id: 50250923545
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: art
+      - name: Verify and publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          ls -R art
+          IPA=$(find art -name 'WQManager-v0.7.1-20261218.170-unsigned.ipa' | head -1)
+          test -n "$IPA"
+          SIZE=$(stat -c%s "$IPA"); echo size=$SIZE; test "$SIZE" = "993971"
+          echo "742c8b5c1b2dd004fdd3d4b5c9dce1438c6386f6bc2910a35331ca41dfc35a80  $IPA" | sha256sum -c -
+          gh release delete latest --repo uaococ/WQManager --yes --cleanup-tag || true
+          gh release create latest "$IPA" --repo uaococ/WQManager --target 5a05fc6ee3dd96e91dd00a2f28deb77677cad819 --title "WQManager 0.7.1-20261218.170" --notes "WQManager 0.7.1-20261218.170"
