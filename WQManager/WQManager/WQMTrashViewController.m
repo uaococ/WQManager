@@ -4,7 +4,6 @@
 //
 
 #import "WQMTrashViewController.h"
-#import "WQMAppClosedPrompt.h"
 #import "WQMTrashStore.h"
 #import "WQMBackupArchiveService.h"
 #import "WQMAlertPresenter.h"
@@ -558,29 +557,17 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
 
 - (void)performRestoreOfItem:(WQMTrashItem *)item
 {
-    // An app seen running stops the restore. One that could not be checked, or
-    // a shared container nobody is known to use, needs the user's word that the
-    // apps are closed: "could not tell" is not "closed".
-    NSArray<NSString *> *owners = [self runningCheckIdentifiersForItem:item];
-    NSMutableDictionary<NSString *, NSString *> *names = [NSMutableDictionary new];
-    for (NSString *bundleIdentifier in owners) {
+    // An app seen running stops the restore. No app-closed prompt for one
+    // that could not be checked: unknown counts as closed.
+    for (NSString *bundleIdentifier in [self runningCheckIdentifiersForItem:item]) {
         if (!bundleIdentifier.length) continue;
         if (wq_app_run_state(bundleIdentifier) == WQAppRunStateRunning) {
             [self presentMessage:WQML(@"LENS_TRASH_FAILED", @"还原失败")
                             body:WQML(@"LENS_TRASH_RESTORE_RUNNING", @"相关 App 正在运行。请先在多任务界面完全关闭它，再还原。")];
             return;
         }
-        names[bundleIdentifier] = wq_display_name(bundleIdentifier) ?: bundleIdentifier;
     }
-    // Items from before owner lists were recorded have none: nothing to ask about.
-    if (!item.owners && !names.count) {
-        [self restoreItemNow:item];
-        return;
-    }
-    __weak typeof(self) weakSelf = self;
-    [WQMAppClosedPrompt confirmClosedForContainerApps:names proceed:^(__unused BOOL confirmedClosed) {
-        [weakSelf restoreItemNow:item];
-    } cancel:nil];
+    [self restoreItemNow:item];
 }
 
 - (void)restoreItemNow:(WQMTrashItem *)item
