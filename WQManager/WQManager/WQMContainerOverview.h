@@ -32,6 +32,11 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// Owner bundle id for a well-known shared-container identifier whose name
+/// the exact "group.<bundle id>" rule cannot resolve, or nil. Shared by the
+/// containers page and global search so both name the same owner.
+NSString *_Nullable WQMContainerMappedOwner(NSString *_Nullable identifier);
+
 typedef NS_ENUM(NSInteger, WQMContainerKind) {
     WQMContainerKindApplication = 0,
     WQMContainerKindExtension,
