@@ -16,10 +16,8 @@
 #import "WQMDataRefresh.h"
 #import "WQMTrashStore.h"
 #import "WQMSafeTrashMover.h"
-#import "WQMContainerAccess.h"
 #import "WQMLongOperationBanner.h"
 #import "WQMAlertPresenter.h"
-#import "WQMAppClosedPrompt.h"
 #import "WQMFilePreviewViewController.h"
 #import "WQMFileOperations.h"
 #import "WQMFileAccessMark.h"
@@ -1321,8 +1319,8 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     return items;
 }
 
-/// One app-closed confirmation for the whole deletion, then each level's
-/// group moves in turn (the banner admits one operation at a time).
+/// Each level's group moves in turn (the banner admits one operation at
+/// a time).
 - (void)performDeleteGroups:(NSArray<NSArray<WQMSafeTrashItem *> *> *)groups
                      levels:(NSArray<NSString *> *)levels
                   operation:(NSString *)operation
@@ -1330,13 +1328,10 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     NSUInteger total = 0;
     for (NSArray<WQMSafeTrashItem *> *group in groups) total += group.count;
     if (!total) return;
-    // The app must be closed; when the system will not say, the user vouches for it.
-    __weak typeof(self) weakSelf = self;
-    [WQMAppClosedPrompt confirmClosedForContainerApps:@{_app.bundleIdentifier ?: @"": _app.displayName ?: @""}
-                                              proceed:^(BOOL confirmedClosed) {
-        [weakSelf moveGroupsToTrash:groups levels:levels index:0 operation:operation
-               appsConfirmedClosed:confirmedClosed];
-    } cancel:nil];
+    // No app-closed prompt: unknown run state counts as confirmed closed.
+    // An app seen running still stops the move in the mover itself.
+    [self moveGroupsToTrash:groups levels:levels index:0 operation:operation
+           appsConfirmedClosed:YES];
 }
 
 - (void)moveGroupsToTrash:(NSArray<NSArray<WQMSafeTrashItem *> *> *)groups
