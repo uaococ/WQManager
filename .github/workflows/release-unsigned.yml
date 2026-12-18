@@ -114,8 +114,52 @@ jobs:
               done
               exit 1
             }
-          cd "$RUNNER_TEMP"
-          zip -qry "WQManager-v${FULL_VERSION}-unsigned.ipa" Payload
+          # The ldid-signed IPA in dist/ is the deliverable: it is the only
+          # copy carrying the App Group entitlement SideStore/AltStore read
+          # when re-signing. Packaging $RUNNER_TEMP/Payload here shipped the
+          # unsigned original and silently dropped every entitlement.
+          test -f "dist/WQManager-${FULL_VERSION}.ipa"
+          cp "dist/WQManager-${FULL_VERSION}.ipa" \
+            "$RUNNER_TEMP/WQManager-v${FULL_VERSION}-unsigned.ipa"
+
+      - name: Verify IPA entitlements and usage descriptions
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/verify"
+          mkdir -p "$RUNNER_TEMP/verify"
+          unzip -q "$RUNNER_TEMP/WQManager-v${FULL_VERSION}-unsigned.ipa" \
+            -d "$RUNNER_TEMP/verify"
+          APP="$RUNNER_TEMP/verify/Payload/WQManager.app"
+          test -d "$APP"
+          check_entitlements() {
+            local exec_path="$1" label="$2"
+            ldid -e "$exec_path" > "$RUNNER_TEMP/verify/ent.plist"
+            python3 - "$RUNNER_TEMP/verify/ent.plist" "$label" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], 'rb') as f: ent = plistlib.load(f)
+          groups = ent.get('com.apple.security.application-groups') or []
+          assert 'group.mumu.wqmanager' in groups, \
+              f"{sys.argv[2]}: App Group missing, entitlements={ent}"
+          print(f"{sys.argv[2]}: entitlements={sorted(ent)} groups={groups}")
+          PY
+          }
+          check_entitlements "$APP/WQManager" "main app"
+          APPEX_COUNT=0
+          for appex in "$APP/PlugIns/"*.appex; do
+            [ -d "$appex" ] || continue
+            APPEX_COUNT=$((APPEX_COUNT + 1))
+            check_entitlements "$appex/$(basename "$appex" .appex)" \
+              "extension $(basename "$appex")"
+          done
+          test "$APPEX_COUNT" -ge 1
+          # Usage descriptions are Info.plist permissions, not entitlements;
+          # verify they survived packaging too.
+          for key in NSCameraUsageDescription NSLocalNetworkUsageDescription; do
+            VALUE=$(/usr/libexec/PlistBuddy -c "Print :$key" "$APP/Info.plist")
+            test -n "$VALUE"
+            echo "$key: $VALUE"
+          done
+          echo "IPA entitlement verification passed"
 
       - name: Upload unsigned IPA artifact
         uses: actions/upload-artifact@v4
