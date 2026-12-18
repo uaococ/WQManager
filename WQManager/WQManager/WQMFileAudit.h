@@ -25,6 +25,10 @@ typedef NS_ENUM(NSInteger, WQMFileSortOrder) {
 @property (nonatomic, copy) NSString *appName;
 @property (nonatomic, copy) NSString *bundleIdentifier;
 @property (nonatomic, copy) NSString *containerPath;
+/// Set only for a file in a shared (App Group) container: that container's
+/// group identifier. `bundleIdentifier` then names the owning app when one
+/// is known, and the group identifier itself when none is.
+@property (nonatomic, copy, nullable) NSString *groupIdentifier;
 @property (nonatomic, copy) NSString *relativePath;
 @property (nonatomic) unsigned long long bytes;
 @property (nonatomic, strong) NSDate *modifiedAt;

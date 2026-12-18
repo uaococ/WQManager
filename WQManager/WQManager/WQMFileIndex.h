@@ -45,6 +45,12 @@ static inline BOOL WQMFileIndexCanReuse(WQMFileIndexSignature stored, WQMFileCat
                               cancellation:(WQMFileCatalogCancellation *)cancellation
                                     reused:(BOOL *_Nullable)reused;
 
+/// The catalog of a shared (App Group) container at `path`, reused or
+/// rebuilt the same way. Nil when the container cannot be opened.
+- (nullable WQMFileCatalog *)catalogForSharedContainer:(NSString *)path
+                                          cancellation:(WQMFileCatalogCancellation *)cancellation
+                                                reused:(BOOL *_Nullable)reused;
+
 - (void)removeAll;
 
 @end

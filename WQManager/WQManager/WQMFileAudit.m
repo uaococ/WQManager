@@ -78,7 +78,9 @@ static NSSet<NSString *> *WQMExtensions(NSArray<NSString *> *values)
 {
     NSString *trimmed = [query stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!trimmed.length) return YES;
-    NSString *haystack = [NSString stringWithFormat:@"%@\n%@", file.appName ?: @"", file.relativePath ?: @""];
+    NSString *haystack = [NSString stringWithFormat:@"%@\n%@\n%@\n%@", file.appName ?: @"",
+                          file.relativePath ?: @"", file.bundleIdentifier ?: @"",
+                          file.groupIdentifier ?: @""];
     NSArray<NSString *> *tokens = [trimmed componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     for (NSString *token in tokens) {
         if (!token.length) continue;

@@ -57,17 +57,21 @@
                             body:WQML(@"BROWSER_WRITE_REFUSED", @"这个位置不允许写入。")];
             return;
         }
-        NSString *key = [NSString stringWithFormat:@"%@\n%@", file.bundleIdentifier ?: @"", parent];
+        NSString *key = [NSString stringWithFormat:@"%@\n%@",
+                         file.containerPath ?: @"", parent];
         NSMutableDictionary *group = byKey[key];
         if (!group) {
             group = [@{@"app": _appsByBundle[file.bundleIdentifier] ?: [NSNull null],
+                       @"file": file,
                        @"level": parent,
                        @"files": [NSMutableArray new]} mutableCopy];
             byKey[key] = group;
             [groups addObject:group];
         }
         [group[@"files"] addObject:file];
-        if (file.bundleIdentifier.length) {
+        // Only a real app can be asked to close; a shared container with no
+        // known owner has no app to name.
+        if (_appsByBundle[file.bundleIdentifier]) {
             appNames[file.bundleIdentifier] = file.appName ?: file.bundleIdentifier;
         }
     }
@@ -114,7 +118,12 @@
         [weakSelf moveDeleteGroups:groups index:index + 1
                appsConfirmedClosed:appsConfirmedClosed];
     };
-    WQMSafeTrashContainer *container = [self trashContainerForApp:app];
+    WQMAuditFile *sample = group[@"file"];
+    WQMSafeTrashContainer *container = sample.groupIdentifier.length
+        ? [WQMSafeTrashContainer captureAtPath:sample.containerPath
+                                    identifier:sample.groupIdentifier
+                    runningBundleIdentifiers:app ? @[app.bundleIdentifier] : @[]]
+        : [self trashContainerForApp:app];
     if (!container) {
         for (NSUInteger i = 0; i < files.count; i++) {
             [_deleteOutcomes addObject:@(WQMSafeTrashOutcomeContainerChanged)];
@@ -153,7 +162,7 @@
         return;
     }
     WQMOperationRecord *record = [WQMOperationStore beginOperation:WQMOperationKindDeleteFiles
-                                                 bundleIdentifier:app.bundleIdentifier ?: @""];
+                                                 bundleIdentifier:app.bundleIdentifier ?: sample.bundleIdentifier ?: @""];
     [WQMOperationStore updateRecord:record];
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{

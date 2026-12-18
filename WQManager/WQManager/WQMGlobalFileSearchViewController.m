@@ -5,7 +5,7 @@
 #import "WQMPerf.h"
 #import "WQMAppModel.h"
 #import "WQMAlertPresenter.h"
-#import "WQMBackupListCells.h"
+#import "WQMAppIconView.h"
 #import "WQMContainerAccess.h"
 #import "WQMFileAudit.h"
 #import "WQMFileCatalog.h"
@@ -17,6 +17,7 @@
 #import "WQMSpaceLensViewController.h"
 #import "WQMTheme.h"
 #import "WQAccess.h"
+#import "WQAccessSafety.h"
 #import "WQMFileAccessMark.h"
 #import "WQMAuditFileDeleter.h"
 #import <stdatomic.h>
@@ -75,79 +76,44 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
                      completion:nil];
 }
 
-/// The category capsules in rows that wrap: every capsule stays visible,
-/// a new row starts when the next capsule no longer fits.
-@interface WQMChipFlowView : UIView
+/// The category capsules in one row that scrolls sideways: seven capsules
+/// never fit side by side, and wrapping them onto a second row looked
+/// ragged, so the row slides instead.
+@interface WQMChipScrollView : UIScrollView
 - (instancetype)initWithChips:(NSArray<UIButton *> *)chips;
-/// The height the wrapped rows take at `width`.
-- (CGFloat)heightForWidth:(CGFloat)width;
 @end
 
-@implementation WQMChipFlowView {
-    NSArray<UIButton *> *_chips;
-}
+@implementation WQMChipScrollView
 
 - (instancetype)initWithChips:(NSArray<UIButton *> *)chips
 {
     self = [super initWithFrame:CGRectZero];
     if (self) {
-        _chips = [chips copy];
-        for (UIButton *chip in _chips) [self addSubview:chip];
+        self.showsHorizontalScrollIndicator = NO;
+        self.showsVerticalScrollIndicator = NO;
+        self.alwaysBounceHorizontal = YES;
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:chips];
+        row.spacing = 8;
+        row.alignment = UIStackViewAlignmentCenter;
+        row.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:row];
+        [NSLayoutConstraint activateConstraints:@[
+            [row.topAnchor constraintEqualToAnchor:self.contentLayoutGuide.topAnchor],
+            [row.bottomAnchor constraintEqualToAnchor:self.contentLayoutGuide.bottomAnchor],
+            [row.leadingAnchor constraintEqualToAnchor:self.contentLayoutGuide.leadingAnchor constant:16],
+            [row.trailingAnchor constraintEqualToAnchor:self.contentLayoutGuide.trailingAnchor constant:-16],
+            [row.heightAnchor constraintEqualToAnchor:self.frameLayoutGuide.heightAnchor],
+        ]];
     }
     return self;
-}
-
-/// One row of capsules: their frames at `width`, and the height they take.
-- (CGFloat)layoutChipsAtWidth:(CGFloat)width apply:(BOOL)apply
-{
-    CGFloat x = 16, y = 0, rowHeight = 0;
-    for (UIButton *chip in _chips) {
-        CGSize size = [chip sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
-        size.height = MAX(size.height, 36);
-        if (x > 16 && x + size.width > width - 16) {
-            x = 16;
-            y += rowHeight + 8;
-            rowHeight = 0;
-        }
-        if (apply) chip.frame = CGRectMake(x, y, size.width, size.height);
-        x += size.width + 8;
-        rowHeight = MAX(rowHeight, size.height);
-    }
-    return y + rowHeight;
-}
-
-- (CGFloat)heightForWidth:(CGFloat)width
-{
-    return [self layoutChipsAtWidth:width apply:NO];
-}
-
-- (CGSize)systemLayoutSizeFittingSize:(CGSize)targetSize
-        withHorizontalFittingPriority:(UILayoutPriority)horizontalFittingPriority
-          verticalFittingPriority:(UILayoutPriority)verticalFittingPriority
-{
-    CGFloat width = targetSize.width > 0 ? targetSize.width : self.bounds.size.width;
-    return CGSizeMake(width, [self heightForWidth:width]);
-}
-
-- (CGSize)intrinsicContentSize
-{
-    CGFloat width = self.bounds.size.width > 0 ? self.bounds.size.width
-                                                : self.superview.bounds.size.width;
-    return CGSizeMake(UIViewNoIntrinsicMetric, [self heightForWidth:width]);
-}
-
-- (void)layoutSubviews
-{
-    [super layoutSubviews];
-    [self layoutChipsAtWidth:self.bounds.size.width apply:YES];
 }
 
 @end
 
 #pragma mark - Cells
 
-/// One match: a tile in the colour of its kind with the extension on it, the
-/// name with the search words marked, the app and folder, and the size.
+/// One match: the owning app's icon, the name on one line with the search
+/// words marked, then size, app and folder on one line under it.
 @interface WQMSearchResultCell : UITableViewCell
 - (void)configureWithFile:(WQMAuditFile *)file query:(nullable NSString *)query
                  noAccess:(BOOL)noAccess readOnly:(BOOL)readOnly;
@@ -155,10 +121,8 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 
 @implementation WQMSearchResultCell {
     UIView *_card;
-    UIView *_tile;
-    UILabel *_tileLabel;
+    WQMAppIconView *_appIcon;
     UILabel *_nameLabel;
-    WQMBackupIconDisc *_appIcon;
     UILabel *_metaLabel;
 }
 
@@ -177,56 +141,38 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
         _card.layer.cornerCurve = kCACornerCurveContinuous;
         [self.contentView addSubview:_card];
 
-        _tile = [UIView new];
-        _tile.layer.cornerRadius = 12;
-        _tile.layer.cornerCurve = kCACornerCurveContinuous;
-        _tile.translatesAutoresizingMaskIntoConstraints = NO;
-        _tileLabel = [UILabel new];
-        _tileLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightBold];
-        _tileLabel.textColor = UIColor.whiteColor;
-        _tileLabel.textAlignment = NSTextAlignmentCenter;
-        _tileLabel.adjustsFontSizeToFitWidth = YES;
-        _tileLabel.minimumScaleFactor = 0.7;
-        _tileLabel.translatesAutoresizingMaskIntoConstraints = NO;
-        [_tile addSubview:_tileLabel];
+        _appIcon = [[WQMAppIconView alloc] initWithSide:46];
+        _appIcon.showsLoadingPlaceholder = YES;
 
         _nameLabel = [UILabel new];
         _nameLabel.font = WQMScaledFont(15, UIFontWeightSemibold, UIFontTextStyleSubheadline, 26);
         _nameLabel.textColor = UIColor.labelColor;
-        // A long name wraps in full instead of truncating; the row grows.
-        _nameLabel.numberOfLines = 0;
-        _nameLabel.lineBreakMode = NSLineBreakByCharWrapping;
+        // One line: a long name keeps its head and its extension, and the
+        // middle is the ellipsis.
+        _nameLabel.numberOfLines = 1;
+        _nameLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
 
-        _appIcon = [[WQMBackupIconDisc alloc] initWithDiameter:16 iconSide:16];
-        _appIcon.backgroundColor = UIColor.clearColor;
         _metaLabel = [UILabel new];
         _metaLabel.font = WQMScaledFont(11.5, UIFontWeightRegular, UIFontTextStyleCaption1, 20);
         _metaLabel.textColor = UIColor.secondaryLabelColor;
-        _metaLabel.numberOfLines = 0;
-        _metaLabel.lineBreakMode = NSLineBreakByCharWrapping;
-        UIStackView *meta = [[UIStackView alloc] initWithArrangedSubviews:@[_appIcon, _metaLabel]];
-        meta.spacing = 5;
-        meta.alignment = UIStackViewAlignmentCenter;
+        // One line: size, app, then the folder, cut at the end.
+        _metaLabel.numberOfLines = 1;
+        _metaLabel.lineBreakMode = NSLineBreakByTruncatingTail;
 
-        UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[_nameLabel, meta]];
+        UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[_nameLabel, _metaLabel]];
         texts.axis = UILayoutConstraintAxisVertical;
         texts.spacing = 3;
-        texts.alignment = UIStackViewAlignmentLeading;
+        texts.alignment = UIStackViewAlignmentFill;
 
-        // File tile, then name over size/app/folder.
+        // App icon, then name over size/app/folder.
         UIStackView *row = [[UIStackView alloc]
-            initWithArrangedSubviews:@[_tile, texts]];
+            initWithArrangedSubviews:@[_appIcon, texts]];
         row.spacing = 12;
         row.alignment = UIStackViewAlignmentCenter;
         row.translatesAutoresizingMaskIntoConstraints = NO;
         [_card addSubview:row];
 
         [NSLayoutConstraint activateConstraints:@[
-            [_tile.widthAnchor constraintEqualToConstant:46],
-            [_tile.heightAnchor constraintEqualToConstant:46],
-            [_tileLabel.leadingAnchor constraintEqualToAnchor:_tile.leadingAnchor constant:3],
-            [_tileLabel.trailingAnchor constraintEqualToAnchor:_tile.trailingAnchor constant:-3],
-            [_tileLabel.centerYAnchor constraintEqualToAnchor:_tile.centerYAnchor],
             [_card.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:5],
             [_card.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-5],
             [_card.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
@@ -243,13 +189,9 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 - (void)configureWithFile:(WQMAuditFile *)file query:(NSString *)query noAccess:(BOOL)noAccess readOnly:(BOOL)readOnly
 {
     NSString *name = file.relativePath.lastPathComponent;
-    NSString *extension = file.relativePath.pathExtension.uppercaseString;
-    if (extension.length > 4) extension = [extension substringToIndex:4];
-    _tileLabel.text = extension.length ? extension : @"FILE";
-    _tile.backgroundColor = WQMSearchCategoryColor(file.category);
     // No access: greyed; the wording in the meta line carries the
-    // mark, no icon. A reused cell gets its colours back.
-    _tile.alpha = noAccess ? 0.45 : 1;
+    // mark. A reused cell gets its colours back.
+    _appIcon.alpha = noAccess ? 0.45 : 1;
     _nameLabel.textColor = noAccess ? UIColor.secondaryLabelColor : UIColor.labelColor;
 
     // Every occurrence of the search words in the name, whatever the case.
@@ -268,7 +210,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     }
     _nameLabel.attributedText = title;
 
-    [_appIcon setBundleIdentifier:file.bundleIdentifier displayName:file.appName];
+    [_appIcon showBundleIdentifier:file.bundleIdentifier displayName:file.appName];
     NSString *folder = file.relativePath.stringByDeletingLastPathComponent;
     // Below the name: size first, then app and folder.
     NSString *size = WQMFormatBytes(file.bytes);
@@ -360,23 +302,22 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     CGSize _headerSize;
     UISearchTextField *_searchField;
     UILabel *_scanLabel;
-    UILabel *_matchLabel;
+    UILabel *_totalLabel;
     NSMutableArray<UIButton *> *_categoryChips;
-    WQMChipFlowView *_chipsView;
-    NSLayoutConstraint *_chipsHeight;
+    WQMChipScrollView *_chipsView;
     UIButton *_sizeButton;
     UIButton *_sortButton;
-    UILabel *_summaryLabel;
-    UILabel *_summaryDetailLabel;
     NSString *_query;
     WQMFileCategory _category;
     unsigned long long _minimumBytes;
     WQMFileSortOrder _sortOrder;
-    NSUInteger _matchedTotal;
     unsigned long long _matchedBytes;
     NSUInteger _generation;
     NSUInteger _scannedApps;
     NSUInteger _totalApps;
+    NSUInteger _scannedGroups;
+    NSUInteger _totalGroups;
+    NSString *_busyMessage;
     BOOL _scanning;
     BOOL _cancelled;
     BOOL _refreshScheduled;
@@ -425,7 +366,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     self.tableView.backgroundColor = UIColor.clearColor;
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 96;
+    self.tableView.estimatedRowHeight = 84;
     self.tableView.sectionHeaderTopPadding = 0;
     self.tableView.contentInset = UIEdgeInsetsMake(12, 0, 24, 0);
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
@@ -458,13 +399,6 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     // The header only changes height with the text size, so the field keeps the keyboard while typing.
     CGFloat width = self.tableView.bounds.size.width;
     if (!_header || width <= 0) return;
-    // The capsules wrap by width, so their height is set for this width
-    // before the header is measured.
-    CGFloat chipsHeight = [_chipsView heightForWidth:width];
-    if (fabs(_chipsHeight.constant - chipsHeight) > 0.5) {
-        _chipsHeight.constant = chipsHeight;
-        [_chipsView invalidateIntrinsicContentSize];
-    }
     CGSize size = [_header systemLayoutSizeFittingSize:CGSizeMake(width, UILayoutFittingCompressedSize.height)
                          withHorizontalFittingPriority:UILayoutPriorityRequired
                                verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
@@ -526,35 +460,36 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     fieldWrap.layoutMarginsRelativeArrangement = YES;
     fieldWrap.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(2, 16, 0, 16);
 
-    // What the scan has found so far, and how much of it matches.
+    // What the scan has found so far, and the total size of the matches.
     _scanLabel = [UILabel new];
     _scanLabel.font = WQMMotionTabularFont(WQMScaledFont(12, UIFontWeightRegular, UIFontTextStyleCaption1, 20));
     _scanLabel.textColor = UIColor.secondaryLabelColor;
+    _scanLabel.numberOfLines = 1;
+    _scanLabel.adjustsFontSizeToFitWidth = YES;
+    _scanLabel.minimumScaleFactor = 0.8;
     _scanLabel.accessibilityIdentifier = @"global-search.progress";
-    _matchLabel = [UILabel new];
-    _matchLabel.font = _scanLabel.font;
-    _matchLabel.textColor = UIColor.secondaryLabelColor;
-    _matchLabel.textAlignment = NSTextAlignmentRight;
-    [_matchLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [_matchLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UIStackView *progress = [[UIStackView alloc] initWithArrangedSubviews:@[_scanLabel, _matchLabel]];
+    _totalLabel = [UILabel new];
+    _totalLabel.font = _scanLabel.font;
+    _totalLabel.textColor = UIColor.secondaryLabelColor;
+    _totalLabel.textAlignment = NSTextAlignmentRight;
+    [_totalLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [_totalLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *progress = [[UIStackView alloc] initWithArrangedSubviews:@[_scanLabel, _totalLabel]];
     progress.spacing = 8;
     progress.layoutMarginsRelativeArrangement = YES;
     progress.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(0, 22, 0, 22);
 
-    // The kinds of file, one capsule each, wrapping onto a second row
-    // when they no longer fit side by side.
+    // The kinds of file, one capsule each, in one row that scrolls sideways.
     _categoryChips = [NSMutableArray new];
     NSArray<NSString *> *titles = WQMSearchCategoryTitles();
     for (NSUInteger index = 0; index < titles.count; index++) {
         UIButton *chip = [self chipWithTitle:titles[index] category:(WQMFileCategory)index];
         [_categoryChips addObject:chip];
     }
-    _chipsView = [[WQMChipFlowView alloc] initWithChips:_categoryChips];
+    _chipsView = [[WQMChipScrollView alloc] initWithChips:_categoryChips];
     _chipsView.accessibilityIdentifier = @"global-search.category";
-    _chipsHeight = [_chipsView.heightAnchor constraintEqualToConstant:36];
-    _chipsHeight.active = YES;
-    WQMChipFlowView *chips = _chipsView;
+    [_chipsView.heightAnchor constraintEqualToConstant:36].active = YES;
+    WQMChipScrollView *chips = _chipsView;
 
     // Size and order as two quiet words with a menu behind each.
     _sizeButton = [self textMenuButtonWithIdentifier:@"global-search.size"];
@@ -564,33 +499,11 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     options.layoutMarginsRelativeArrangement = YES;
     options.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(0, 20, 0, 20);
 
-    // The heading of the results: "6 个文件" on the left, "共 857 MB" on the right.
-    _summaryLabel = [UILabel new];
-    _summaryLabel.font = WQMScaledFont(19, UIFontWeightSemibold, UIFontTextStyleTitle3, 32);
-    _summaryLabel.textColor = UIColor.labelColor;
-    _summaryLabel.numberOfLines = 1;
-    _summaryLabel.adjustsFontSizeToFitWidth = YES;
-    _summaryLabel.minimumScaleFactor = 0.7;
-    _summaryLabel.accessibilityTraits = UIAccessibilityTraitHeader;
-    _summaryLabel.accessibilityIdentifier = @"global-search.summary";
-    _summaryDetailLabel = [UILabel new];
-    _summaryDetailLabel.font = WQMScaledFont(13, UIFontWeightRegular, UIFontTextStyleFootnote, 22);
-    _summaryDetailLabel.textColor = UIColor.secondaryLabelColor;
-    _summaryDetailLabel.textAlignment = NSTextAlignmentRight;
-    [_summaryDetailLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [_summaryDetailLabel setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UIStackView *summary = [[UIStackView alloc] initWithArrangedSubviews:@[_summaryLabel, _summaryDetailLabel]];
-    summary.alignment = UIStackViewAlignmentLastBaseline;
-    summary.spacing = 8;
-    summary.layoutMarginsRelativeArrangement = YES;
-    summary.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(0, 20, 0, 20);
-
-    _header = [[UIStackView alloc] initWithArrangedSubviews:@[fieldWrap, progress, chips, options, summary]];
+    _header = [[UIStackView alloc] initWithArrangedSubviews:@[fieldWrap, progress, chips, options]];
     _header.axis = UILayoutConstraintAxisVertical;
     _header.spacing = 10;
     [_header setCustomSpacing:14 afterView:progress];
     [_header setCustomSpacing:4 afterView:chips];
-    [_header setCustomSpacing:14 afterView:options];
     _header.layoutMarginsRelativeArrangement = YES;
     _header.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(0, 0, 8, 0);
     _header.frame = CGRectMake(0, 0, self.tableView.bounds.size.width, 260);
@@ -598,7 +511,6 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 
     [self refreshFilterMenus];
     [self updateScanLabel];
-    [self updateSummary];
 }
 
 - (UIButton *)chipWithTitle:(NSString *)title category:(WQMFileCategory)category
@@ -827,11 +739,11 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     if (![WQMLongOperationBanner startOperationWithTitle:WQML(@"GLOBAL_SEARCH_SCANNING", @"正在扫描可访问的 App…")
         status:nil cancelHandler:^{ [cancellation cancel]; }]) {
         [self.refreshControl endRefreshing];
-        _summaryLabel.text = WQML(@"GLOBAL_SEARCH_BUSY", @"另一个操作正在进行，请稍后再试。");
-        _summaryDetailLabel.text = nil;
+        _busyMessage = WQML(@"GLOBAL_SEARCH_BUSY", @"另一个操作正在进行，请稍后再试。");
         [self.tableView reloadData];
         return;
     }
+    _busyMessage = nil;
     _cancellation = cancellation;
     _scanning = YES;
     _cancelled = NO;
@@ -842,65 +754,153 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     // Matches still being worked out belong to the previous scan.
     atomic_fetch_add(&_filterGeneration, 1);
     _visibleFiles = @[];
-    _matchedTotal = 0;
     _matchedBytes = 0;
     _scannedApps = 0;
     _totalApps = _apps.count;
+    _scannedGroups = 0;
+    _totalGroups = 0;
     [self updateScanLabel];
-    [self updateSummary];
     [self.tableView reloadData];
     NSArray<WQMAppModel *> *apps = [_apps copy];
+    NSDictionary<NSString *, WQMAppModel *> *appsByBundle = _appsByBundle;
     __weak typeof(self) weakSelf = self;
     // The person is on this page waiting for the list. Utility QoS throttles
     // the disk reads this walk is made of (docs/SCAN_INDEX_PLAN.md §9.7).
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         WQM_PERF_BEGIN(perfScan);
-        // Several apps at a time (WQMScanWidth); each app's files are shown as it finishes.
+        // One work list: every app's own container, then every shared
+        // (App Group) container, so both kinds of file land in the same
+        // list and sort together, by size first of all.
+        NSMutableArray<NSDictionary *> *items = [NSMutableArray new];
+        for (WQMAppModel *app in apps) [items addObject:@{@"app": app}];
+        NSDictionary<NSString *, NSString *> *groupMap = wq_app_group_container_map();
+        NSMutableOrderedSet<NSString *> *groupPaths = [NSMutableOrderedSet orderedSet];
+        NSString *groupParent = @"/private/var/mobile/Containers/Shared/AppGroup";
+        for (NSString *entry in wq_list(groupParent, nil)) {
+            NSString *path = entry.isAbsolutePath ? entry
+                : [groupParent stringByAppendingPathComponent:entry];
+            NSString *canonical = WQCanonicalVarPath(path);
+            if (canonical.length) [groupPaths addObject:canonical];
+        }
+        for (NSString *path in groupMap) {
+            NSString *canonical = WQCanonicalVarPath(path);
+            if (canonical.length) [groupPaths addObject:canonical];
+        }
+        NSUInteger groupCount = 0;
+        for (NSString *path in groupPaths) {
+            if (cancellation.cancelled) break;
+            NSString *identifier = groupMap[path];
+            if (!identifier.length) identifier = wq_container_label(path);
+            if (!identifier.length) {
+                // Telegram's group container carries no readable identifier;
+                // its telegram-data directory names it (as in the containers page).
+                struct stat telegramStat;
+                if (wq_stat([path stringByAppendingPathComponent:@"telegram-data"], &telegramStat) &&
+                    S_ISDIR(telegramStat.st_mode))
+                    identifier = @"group.ph.telegra.Telegraph";
+            }
+            // The owning app, when the group name names one: "group.<bundle
+            // id>", possibly with more after it. The longest matching bundle
+            // id wins, so a nested id is never taken for its parent.
+            WQMAppModel *owner = nil;
+            NSString *remainder = [identifier hasPrefix:@"group."]
+                ? [identifier substringFromIndex:@"group.".length] : nil;
+            for (NSString *bundle in appsByBundle) {
+                if (![remainder isEqualToString:bundle] &&
+                    ![remainder hasPrefix:[bundle stringByAppendingString:@"."]]) continue;
+                if (!owner || bundle.length > owner.bundleIdentifier.length)
+                    owner = appsByBundle[bundle];
+            }
+            // This build's own group is left out, like its own data container.
+            if ([owner.bundleIdentifier isEqualToString:NSBundle.mainBundle.bundleIdentifier])
+                continue;
+            NSMutableDictionary *item = [@{@"path": path} mutableCopy];
+            if (identifier.length) item[@"identifier"] = identifier;
+            if (owner) item[@"owner"] = owner;
+            [items addObject:item];
+            groupCount++;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self || generation != self->_generation) return;
+            self->_totalGroups = groupCount;
+            [self updateScanLabel];
+        });
+        // Several containers at a time (WQMScanWidth); each one's files are
+        // shown as it finishes.
         NSObject *gate = [NSObject new];
-        __block NSUInteger finished = 0;
-        WQMRunConcurrently(apps.count, WQMScanWidth(), QOS_CLASS_USER_INITIATED,
+        __block NSUInteger finishedApps = 0, finishedGroups = 0;
+        WQMRunConcurrently(items.count, WQMScanWidth(), QOS_CLASS_USER_INITIATED,
                            ^BOOL { return cancellation.cancelled; }, ^(NSUInteger index) {
-            WQMAppModel *app = apps[index];
+            NSDictionary *item = items[index];
+            WQMAppModel *app = item[@"app"];
+            NSString *groupPath = item[@"path"];
+            NSString *name = app ? app.displayName
+                                 : (item[@"identifier"] ?: groupPath.lastPathComponent);
             dispatch_async(dispatch_get_main_queue(), ^{
                 [WQMLongOperationBanner.shared updateStatus:[NSString stringWithFormat:
                     WQML(@"GLOBAL_SEARCH_PROGRESS", @"正在扫描 %lu/%lu · %@"),
-                    (unsigned long)(index + 1), (unsigned long)apps.count, app.displayName]];
+                    (unsigned long)(index + 1), (unsigned long)items.count, name]];
             });
-            if (app.bundleIdentifier.length && app.accessAvailable && app.identityKnown) {
-                WQM_PERF_BEGIN(perfItem);
-                // An app unchanged since the last walk is not walked again.
-                BOOL reused = NO;
-                WQMFileCatalog *catalog = [WQMFileIndex.shared catalogForApp:app cancellation:cancellation reused:&reused];
-                WQM_PERF_ITEM(perfItem, @"files.search", app.bundleIdentifier, @"%lu files%@%@",
-                              (unsigned long)catalog.files.count, reused ? @", reused" : @"",
-                              catalog && !catalog.complete ? [@", incomplete: " stringByAppendingString:catalog.incompleteReason ?: @"?"] : @"");
-                (void)reused;
-                NSArray<WQMAuditFile *> *files = nil;
-                if (catalog) {
-                    files = [WQMFileAudit filesFromCatalog:catalog appName:app.displayName
-                                         bundleIdentifier:app.bundleIdentifier
-                                            containerPath:app.containerPath includeCaches:NO];
+            NSArray<WQMAuditFile *> *files = nil;
+            if (app) {
+                if (app.bundleIdentifier.length && app.accessAvailable && app.identityKnown) {
+                    WQM_PERF_BEGIN(perfItem);
+                    // An app unchanged since the last walk is not walked again.
+                    BOOL reused = NO;
+                    WQMFileCatalog *catalog = [WQMFileIndex.shared catalogForApp:app cancellation:cancellation reused:&reused];
+                    WQM_PERF_ITEM(perfItem, @"files.search", app.bundleIdentifier, @"%lu files%@%@",
+                                  (unsigned long)catalog.files.count, reused ? @", reused" : @"",
+                                  catalog && !catalog.complete ? [@", incomplete: " stringByAppendingString:catalog.incompleteReason ?: @"?"] : @"");
+                    (void)reused;
+                    if (catalog) {
+                        files = [WQMFileAudit filesFromCatalog:catalog appName:app.displayName
+                                             bundleIdentifier:app.bundleIdentifier
+                                                containerPath:app.containerPath includeCaches:NO];
+                    }
                 }
-                if (files.count) {
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        __strong typeof(weakSelf) self = weakSelf;
-                        if (!self || generation != self->_generation) return;
-                        [self->_allFiles addObjectsFromArray:files];
-                        [self scheduleRefresh];
-                    });
+            } else {
+                WQMAppModel *owner = item[@"owner"];
+                NSString *identifier = item[@"identifier"];
+                BOOL reused = NO;
+                WQMFileCatalog *catalog = [WQMFileIndex.shared catalogForSharedContainer:groupPath
+                                                                             cancellation:cancellation
+                                                                                   reused:&reused];
+                (void)reused;
+                if (catalog) {
+                    files = [WQMFileAudit filesFromCatalog:catalog
+                                                   appName:owner.displayName ?: identifier ?: groupPath.lastPathComponent
+                                          bundleIdentifier:owner.bundleIdentifier ?: identifier ?: @""
+                                             containerPath:groupPath includeCaches:NO];
+                    for (WQMAuditFile *file in files) file.groupIdentifier = identifier;
                 }
             }
-            // The scan count under the field moves on once this app is done, readable or not.
-            NSUInteger done;
-            @synchronized (gate) { done = ++finished; }
+            if (files.count) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    __strong typeof(weakSelf) self = weakSelf;
+                    if (!self || generation != self->_generation) return;
+                    [self->_allFiles addObjectsFromArray:files];
+                    [self scheduleRefresh];
+                });
+            }
+            // The scan count under the field moves on once this container is
+            // done, readable or not.
+            NSUInteger doneApps, doneGroups;
+            @synchronized (gate) {
+                if (app) finishedApps++; else finishedGroups++;
+                doneApps = finishedApps;
+                doneGroups = finishedGroups;
+            }
             dispatch_async(dispatch_get_main_queue(), ^{
                 __strong typeof(weakSelf) self = weakSelf;
                 if (!self || generation != self->_generation) return;
-                self->_scannedApps = MAX(self->_scannedApps, done);
+                self->_scannedApps = MAX(self->_scannedApps, doneApps);
+                self->_scannedGroups = MAX(self->_scannedGroups, doneGroups);
                 [self updateScanLabel];
             });
         });
-        WQM_PERF_FLUSH(perfScan, @"files.search", @"%lu apps%@, bulk fallback %lu/%lu", (unsigned long)apps.count,
+        WQM_PERF_FLUSH(perfScan, @"files.search", @"%lu apps, %lu groups%@, bulk fallback %lu/%lu",
+                       (unsigned long)apps.count, (unsigned long)groupCount,
                        cancellation.cancelled ? @", cancelled" : @"", WQBulkListFallbackCounts().used, WQBulkListFallbackCounts().succeeded);
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
@@ -916,22 +916,27 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     });
 }
 
-/// The words under the field: how far the scan is, and how many match.
+/// The words under the field: how far the scan is on the left, and the
+/// total size of the matches on the right.
 - (void)updateScanLabel
 {
     if (_scanning) {
-        _scanLabel.text = [NSString stringWithFormat:WQML(@"GLOBAL_SEARCH_SCAN_STEP", @"正在扫描 %lu/%lu 个 App"),
-                           (unsigned long)_scannedApps, (unsigned long)_totalApps];
+        _scanLabel.text = [NSString stringWithFormat:
+            WQML(@"GLOBAL_SEARCH_SCAN_STEP", @"正在扫描 %lu/%lu 个 App 和共享容器"),
+            (unsigned long)(_scannedApps + _scannedGroups),
+            (unsigned long)(_totalApps + _totalGroups)];
     } else if (_cancelled) {
         _scanLabel.text = WQML(@"GLOBAL_SEARCH_CANCELLED", @"扫描已取消。");
     } else {
         NSNumberFormatter *formatter = [NSNumberFormatter new];
         formatter.numberStyle = NSNumberFormatterDecimalStyle;
-        _scanLabel.text = [NSString stringWithFormat:WQML(@"GLOBAL_SEARCH_SCAN_DONE", @"已扫描 %lu 个 App · %@ 个文件"),
-                           (unsigned long)_totalApps, [formatter stringFromNumber:@(_allFiles.count)]];
+        _scanLabel.text = [NSString stringWithFormat:
+            WQML(@"GLOBAL_SEARCH_SCAN_DONE", @"已扫描 %lu 个 App 和 %lu 个共享容器 · %@ 个文件"),
+            (unsigned long)_totalApps, (unsigned long)_totalGroups,
+            [formatter stringFromNumber:@(_allFiles.count)]];
     }
-    _matchLabel.text = [NSString stringWithFormat:WQML(@"GLOBAL_SEARCH_MATCH_COUNT", @"%lu 个匹配"),
-                        (unsigned long)_matchedTotal];
+    _totalLabel.text = [NSString stringWithFormat:
+        WQML(@"GLOBAL_SEARCH_TOTAL_BYTES", @"共 %@"), WQMFormatBytes(_matchedBytes)];
 }
 
 - (void)scheduleRefresh
@@ -967,14 +972,12 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         NSArray<WQMAuditFile *> *visible = nil;
-        NSUInteger total = 0;
         unsigned long long bytes = 0;
         // A newer request is already waiting: skip the work, not only the result.
         BOOL current = atomic_load(&self->_filterGeneration) == generation;
         if (current) {
             NSArray<WQMAuditFile *> *matched = [WQMFileAudit searchFiles:files query:query category:category
                 minimumBytes:minimumBytes sort:sortOrder limit:0];
-            total = matched.count;
             for (WQMAuditFile *file in matched) bytes += file.bytes;
             visible = matched.count > WQMGlobalSearchDisplayLimit
                 ? [matched subarrayWithRange:NSMakeRange(0, WQMGlobalSearchDisplayLimit)] : matched;
@@ -982,7 +985,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_filtersInFlight -= 1;
             if (current && atomic_load(&self->_filterGeneration) == generation) {
-                [self showMatches:visible total:total bytes:bytes];
+                [self showMatches:visible bytes:bytes];
             }
             if (!self->_filtersInFlight && self->_refreshPending) {
                 self->_refreshPending = NO;
@@ -992,13 +995,11 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     });
 }
 
-- (void)showMatches:(NSArray<WQMAuditFile *> *)visible total:(NSUInteger)total bytes:(unsigned long long)bytes
+- (void)showMatches:(NSArray<WQMAuditFile *> *)visible bytes:(unsigned long long)bytes
 {
-    _matchedTotal = total;
     _matchedBytes = bytes;
     _visibleFiles = visible;
     [self updateScanLabel];
-    [self updateSummary];
     [self.tableView reloadData];
     [self checkAccessForVisibleFiles:visible];
 }
@@ -1052,34 +1053,6 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     });
 }
 
-/// The heading above the results, in the words of the search's state.
-- (void)updateSummary
-{
-    NSString *title;
-    NSString *detail = nil;
-    if (_cancelled && !_matchedTotal) {
-        title = WQML(@"GLOBAL_SEARCH_CANCELLED", @"扫描已取消。");
-    } else if (!_matchedTotal) {
-        title = _scanning ? WQML(@"GLOBAL_SEARCH_SCANNING", @"正在扫描可访问的 App…")
-                          : WQML(@"GLOBAL_SEARCH_EMPTY", @"没有匹配的文件。");
-    } else if (_matchedTotal > _visibleFiles.count) {
-        title = [NSString stringWithFormat:WQML(@"GLOBAL_SEARCH_LIMIT", @"显示前 %lu 个 · 共 %lu 个匹配"),
-                 (unsigned long)_visibleFiles.count, (unsigned long)_matchedTotal];
-        detail = [NSString stringWithFormat:WQML(@"GLOBAL_SEARCH_TOTAL_BYTES", @"共 %@"), WQMFormatBytes(_matchedBytes)];
-    } else {
-        title = [NSString stringWithFormat:WQML(@"GLOBAL_SEARCH_FILE_COUNT", @"%lu 个文件"), (unsigned long)_matchedTotal];
-        detail = _scanning ? WQML(@"GLOBAL_SEARCH_STILL_SCANNING", @"正在扫描…")
-                           : [NSString stringWithFormat:WQML(@"GLOBAL_SEARCH_TOTAL_BYTES", @"共 %@"), WQMFormatBytes(_matchedBytes)];
-    }
-    if (![_summaryLabel.text isEqualToString:title]) {
-        BOOL animated = _summaryLabel.window && _summaryLabel.text.length && !WQMTheme.shouldReduceMotion;
-        UILabel *label = _summaryLabel;
-        if (animated) WQMMotionSwapText(label, ^{ label.text = title; });
-        else label.text = title;
-    }
-    _summaryDetailLabel.text = detail;
-}
-
 #pragma mark Table
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView
@@ -1096,7 +1069,9 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 {
     if (!_visibleFiles.count) {
         WQMSearchEmptyCell *cell = [tableView dequeueReusableCellWithIdentifier:@"global-search.blank" forIndexPath:indexPath];
-        if (_scanning) {
+        if (_busyMessage.length) {
+            [cell configureWithTitle:_busyMessage detail:@""];
+        } else if (_scanning) {
             [cell configureWithTitle:WQML(@"GLOBAL_SEARCH_SCANNING", @"正在扫描可访问的 App…")
                               detail:WQML(@"GLOBAL_SEARCH_SCANNING_SUB", @"匹配的文件会随着扫描实时出现。")];
         } else {
@@ -1191,9 +1166,16 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:file.relativePath.lastPathComponent
                                                                   message:file.relativePath
                                                            preferredStyle:UIAlertControllerStyleActionSheet];
-    WQMAppModel *app = _appsByBundle[file.bundleIdentifier];
+    BOOL shared = file.groupIdentifier.length > 0;
+    WQMAppModel *app = shared ? nil : _appsByBundle[file.bundleIdentifier];
     [sheet addAction:[UIAlertAction actionWithTitle:WQML(@"PREVIEW", @"预览") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        if (app) {
+        if (shared) {
+            if (!wq_grant(file.containerPath)) {
+                [WQMAlertPresenter presentAlertWithTitle:WQML(@"FILE_CHANGED", @"变化")
+                                                     message:WQML(@"FILE_SCAN_FAILED", @"目录已变化或访问受限，请刷新应用列表后重试。")];
+                return;
+            }
+        } else if (app) {
             int access = WQMOpenAppContainer(app);
             if (access < 0) {
                 [WQMAlertPresenter presentAlertWithTitle:WQML(@"FILE_CHANGED", @"变化")
@@ -1206,7 +1188,16 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
             initWithFilePath:file.absolutePath name:file.relativePath.lastPathComponent];
         [self.navigationController pushViewController:preview animated:YES];
     }]];
-    if (app) {
+    if (shared) {
+        [sheet addAction:[UIAlertAction actionWithTitle:WQML(@"FILE_OPEN_FOLDER", @"打开所在目录") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            NSString *folder = file.relativePath.stringByDeletingLastPathComponent;
+            NSString *path = folder.length
+                ? [file.containerPath stringByAppendingPathComponent:folder] : file.containerPath;
+            WQMSpaceLensViewController *lens = [[WQMSpaceLensViewController alloc]
+                initWithPath:path title:file.appName];
+            [self.navigationController pushViewController:lens animated:YES];
+        }]];
+    } else if (app) {
         [sheet addAction:[UIAlertAction actionWithTitle:WQML(@"FILE_OPEN_FOLDER", @"打开所在目录") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
             WQMSpaceLensViewController *lens = [[WQMSpaceLensViewController alloc]
                 initWithApp:app relativePath:file.relativePath.stringByDeletingLastPathComponent];

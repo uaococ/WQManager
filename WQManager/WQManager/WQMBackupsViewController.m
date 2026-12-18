@@ -273,10 +273,11 @@ static NSArray<UIColor *> *WQMBackupsSegmentColors(void)
     _appsLabel.text = groups.count ? [NSString stringWithFormat:WQML(@"BACKUPS_APP_COUNT", @"%lu 个 App"),
                                       (unsigned long)groups.count] : nil;
     BOOL showsSplit = total > 0;
-    // The bar is always there: with no backup data it is one full
-    // segment in the home bar's last, very light grey (systemGray3),
-    // so the empty card has the same four rows as a filled one.
-    if (!showsSplit) [_bar setFractions:@[@1] colors:@[UIColor.systemGray3Color]];
+    // The bar is always there: with no backup data it has no segment at
+    // all, so only the bar's own very light grey track shows - the same
+    // light grey as the free-space end of the home bar - and the empty
+    // card has the same four rows as a filled one.
+    if (!showsSplit) [_bar setFractions:@[] colors:@[]];
     if (!count || !total) {
         // Words or a bare count: nothing to count up.
         [_counter stop];

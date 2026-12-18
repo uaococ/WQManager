@@ -3,6 +3,7 @@
 #import <sys/attr.h>
 #import "WQMAppModel.h"
 #import "WQMContainerAccess.h"
+#import "WQAccessSafety.h"
 
 /// The container's identity and its root's recursive generation count; the
 /// count is 0 where the file system does not keep one.
@@ -98,6 +99,41 @@ static WQMFileIndexSignature WQMFileIndexReadSignature(int fd)
         }
         close(access);
         wq_grant_release(app.containerPath);
+        return catalog;
+    }
+}
+
+- (WQMFileCatalog *)catalogForSharedContainer:(NSString *)path
+                                 cancellation:(WQMFileCatalogCancellation *)cancellation
+                                       reused:(BOOL *)reused
+{
+    if (reused) *reused = NO;
+    if (!path.length) return nil;
+    @synchronized ([self lockForKey:path]) {
+        if (!wq_grant_acquire(path)) return nil;
+        int access = WQOpenDirectoryNoLinks(path);
+        if (access < 0) {
+            wq_grant_release(path);
+            return nil;
+        }
+        WQMFileIndexSignature current = WQMFileIndexReadSignature(access);
+        close(access);
+        WQMFileIndexEntry *entry;
+        @synchronized (self) { entry = _entries[path]; }
+        WQMFileCatalog *catalog = nil;
+        if (entry && WQMFileIndexCanReuse(entry.signature, entry.catalog, current)) {
+            catalog = entry.catalog;
+            if (reused) *reused = YES;
+        } else {
+            catalog = [WQMFileCatalog scanRoot:path cancellation:cancellation];
+            if (!cancellation.cancelled && catalog) {
+                WQMFileIndexEntry *fresh = [WQMFileIndexEntry new];
+                fresh.signature = current;
+                fresh.catalog = catalog;
+                @synchronized (self) { _entries[path] = fresh; }
+            }
+        }
+        wq_grant_release(path);
         return catalog;
     }
 }
