@@ -252,11 +252,10 @@ out `Library/Caches`, and record it in `ExcludedPaths`. Restoring such a backup
 replaces `Library` as a whole, so the target's caches end up empty.
 
 Restore, interrupted-restore repair, duplicate cleanup and recycle-bin moves
-use `wq_app_run_state`: running refuses, not running proceeds, and unknown
-proceeds only with the user's confirmation (`WQMAppClosedPrompt`, passed down
-as `targetConfirmedClosed` / `appsConfirmedClosed`). A container with no known
-owners counts as unknown. Backup refuses an app seen running; cache cleanup
-skips it.
+use `wq_app_run_state`: running refuses, not running proceeds. Recycle-bin
+moves and trash restore treat unknown as closed (`appsConfirmedClosed`);
+restore and repair keep their own confirmation. Backup refuses an app seen
+running; cache cleanup skips it.
 
 `.wqbackup` export is a copy of the backup directory with the manifest intact;
 import copies the package into a temporary location, re-validates the manifest
