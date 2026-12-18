@@ -1,4 +1,5 @@
 #import "WQMTheme.h"
+#import <CoreText/CoreText.h>
 
 static UIColor *WQMDynamicColor(UIColor *light, UIColor *dark)
 {
