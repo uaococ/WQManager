@@ -162,23 +162,23 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
 
 #pragma mark - Row
 
-/// One container on a soft grey capsule; the owners are written as
-/// app icons with names, joined by a link when several share it.
+/// One container in the home app-list style: the owning app's icon on a
+/// round disc at the left, its name over the container identifier, the
+/// size and a chevron on the right.
 @interface WQMContainerRowCell : UITableViewCell
 @property (nonatomic, strong, readonly) UIView *capsule;
-- (void)configureWithTitle:(NSString *)title
-                 monospace:(BOOL)monospace
-                    owners:(NSArray<NSString *> *)owners
-                      size:(NSString *)size
-                  readable:(BOOL)readable
-                  noAccess:(BOOL)noAccess;
+- (void)configureWithIdentifier:(NSString *)identifier
+                         owners:(NSArray<NSString *> *)owners
+                           size:(NSString *)size
+                       readable:(BOOL)readable
+                       noAccess:(BOOL)noAccess;
 @end
 
 @implementation WQMContainerRowCell {
-    UILabel *_titleLabel;
-    UIStackView *_ownersRow;
+    WQMBackupIconDisc *_iconDisc;
+    UILabel *_nameLabel;
+    UILabel *_detailLabel;
     UILabel *_sizeLabel;
-    UILabel *_noAccessLabel;
     UIImageView *_chevron;
 }
 
@@ -192,30 +192,48 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
 
         _capsule = [UIView new];
         _capsule.backgroundColor = WQMSoftFillColor();
-        _capsule.layer.cornerRadius = 22;
+        _capsule.layer.cornerRadius = 30;
         _capsule.layer.cornerCurve = kCACornerCurveContinuous;
         _capsule.translatesAutoresizingMaskIntoConstraints = NO;
         [self.contentView addSubview:_capsule];
 
-        _titleLabel = [UILabel new];
-        _titleLabel.textColor = UIColor.labelColor;
-        // A long identifier wraps in full instead of truncating.
-        _titleLabel.lineBreakMode = NSLineBreakByCharWrapping;
-        _titleLabel.numberOfLines = 0;
-        _ownersRow = [UIStackView new];
-        _ownersRow.spacing = 5;
-        _ownersRow.alignment = UIStackViewAlignmentCenter;
-        _noAccessLabel = [UILabel new];
-        _noAccessLabel.font = WQMScaledFont(11.5, UIFontWeightMedium, UIFontTextStyleCaption1, 20);
-        _noAccessLabel.textColor = UIColor.secondaryLabelColor;
-        _noAccessLabel.text = WQMNoAccessText();
-        _noAccessLabel.hidden = YES;
-        UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[_titleLabel, _ownersRow, _noAccessLabel]];
+        // Same disc as the home app list: 48pt white circle, 30pt icon.
+        _iconDisc = [[WQMBackupIconDisc alloc] initWithDiameter:48 iconSide:30];
+        _iconDisc.iconView.cornerRatio = 8.0 / 30;
+        [_iconDisc setContentHuggingPriority:UILayoutPriorityRequired
+                                     forAxis:UILayoutConstraintAxisHorizontal];
+        [_iconDisc setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                                   forAxis:UILayoutConstraintAxisHorizontal];
+
+        // Name over identifier, as on the home app list: 16pt semibold
+        // over 12pt monospaced secondary, each on one line, cut in the
+        // middle so the head and the tail stay readable.
+        _nameLabel = [UILabel new];
+        _nameLabel.font = WQMScaledFont(16, UIFontWeightSemibold, UIFontTextStyleBody, 40);
+        _nameLabel.textColor = UIColor.labelColor;
+        _nameLabel.numberOfLines = 1;
+        _nameLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        _detailLabel = [UILabel new];
+        _detailLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleFootnote]
+            scaledFontForFont:[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular]
+            maximumPointSize:22];
+        _detailLabel.textColor = UIColor.secondaryLabelColor;
+        _detailLabel.numberOfLines = 1;
+        _detailLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        for (UILabel *label in @[_nameLabel, _detailLabel]) {
+            [label setContentHuggingPriority:UILayoutPriorityDefaultLow
+                                     forAxis:UILayoutConstraintAxisHorizontal];
+            [label setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                                   forAxis:UILayoutConstraintAxisHorizontal];
+        }
+        UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[_nameLabel, _detailLabel]];
         texts.axis = UILayoutConstraintAxisVertical;
+        texts.alignment = UIStackViewAlignmentFill;
         texts.spacing = 4;
-        texts.alignment = UIStackViewAlignmentLeading;
-        [texts setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
-        [texts setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [texts setContentHuggingPriority:UILayoutPriorityDefaultLow
+                                 forAxis:UILayoutConstraintAxisHorizontal];
+        [texts setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                               forAxis:UILayoutConstraintAxisHorizontal];
 
         _sizeLabel = [UILabel new];
         _sizeLabel.font = WQMMotionTabularFont(WQMScaledFont(13.5, UIFontWeightSemibold, UIFontTextStyleSubheadline, 24));
@@ -231,82 +249,62 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
         [_chevron setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [_chevron setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 
+        UIStackView *lead = [[UIStackView alloc] initWithArrangedSubviews:@[_iconDisc, texts]];
+        lead.spacing = 12;
+        lead.alignment = UIStackViewAlignmentCenter;
+        [lead setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [lead setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+
         UIStackView *stack = [[UIStackView alloc]
-            initWithArrangedSubviews:@[texts, _sizeLabel, _chevron]];
+            initWithArrangedSubviews:@[lead, _sizeLabel, _chevron]];
         stack.spacing = 10;
         stack.alignment = UIStackViewAlignmentCenter;
         stack.translatesAutoresizingMaskIntoConstraints = NO;
         [_capsule addSubview:stack];
 
-        NSLayoutConstraint *bottom = [_capsule.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-8];
-        bottom.priority = 999;
+        // Home app-list geometry: card 5pt above and below the row,
+        // content inset 9pt inside the card.
         [NSLayoutConstraint activateConstraints:@[
-            [_capsule.topAnchor constraintEqualToAnchor:self.contentView.topAnchor],
+            [_capsule.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:5],
+            [_capsule.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-5],
             [_capsule.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
             [_capsule.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
-            bottom,
-            [stack.topAnchor constraintEqualToAnchor:_capsule.topAnchor constant:11],
-            [stack.leadingAnchor constraintEqualToAnchor:_capsule.leadingAnchor constant:18],
-            [stack.trailingAnchor constraintEqualToAnchor:_capsule.trailingAnchor constant:-12],
-            [stack.bottomAnchor constraintEqualToAnchor:_capsule.bottomAnchor constant:-11],
-            [_capsule.heightAnchor constraintGreaterThanOrEqualToConstant:58],
+            [stack.topAnchor constraintEqualToAnchor:_capsule.topAnchor constant:9],
+            [stack.leadingAnchor constraintEqualToAnchor:_capsule.leadingAnchor constant:9],
+            [stack.trailingAnchor constraintEqualToAnchor:_capsule.trailingAnchor constant:-9],
+            [stack.bottomAnchor constraintEqualToAnchor:_capsule.bottomAnchor constant:-9],
         ]];
     }
     return self;
 }
 
-- (void)configureWithTitle:(NSString *)title
-                 monospace:(BOOL)monospace
-                    owners:(NSArray<NSString *> *)owners
-                      size:(NSString *)size
-                  readable:(BOOL)readable
-                  noAccess:(BOOL)noAccess
+- (void)configureWithIdentifier:(NSString *)identifier
+                         owners:(NSArray<NSString *> *)owners
+                           size:(NSString *)size
+                       readable:(BOOL)readable
+                       noAccess:(BOOL)noAccess
 {
-    _titleLabel.text = title;
-    _titleLabel.font = monospace
-        ? [[UIFontMetrics metricsForTextStyle:UIFontTextStyleFootnote]
-              scaledFontForFont:[UIFont monospacedSystemFontOfSize:12.5 weight:UIFontWeightSemibold] maximumPointSize:22]
-        : WQMScaledFont(15, UIFontWeightSemibold, UIFontTextStyleSubheadline, 26);
+    // The name on top: every owner the row used to list, joined on the
+    // one line; unidentified containers say so. The first owner's icon
+    // stands for the row at the left.
+    NSMutableArray<NSString *> *names = [NSMutableArray new];
+    for (NSString *owner in owners) [names addObject:wq_display_name(owner) ?: owner];
+    NSString *name = names.count
+        ? [names componentsJoinedByString:@"、"]
+        : WQML(@"CONTAINERS_SECTION_UNIDENTIFIED", @"未识别");
+    _nameLabel.text = name;
+    [_iconDisc setBundleIdentifier:owners.firstObject displayName:name];
+    _iconDisc.alpha = noAccess ? 0.45 : 1;
+    // The identifier underneath; the no-access mark rides at its tail,
+    // where middle truncation keeps it visible.
+    _detailLabel.text = noAccess
+        ? [NSString stringWithFormat:@"%@ · %@", identifier, WQMNoAccessText()]
+        : identifier;
     _sizeLabel.text = size;
     _chevron.hidden = !readable;
-    // Probed and unreadable: greyed, with the lock. Unprobed rows are
-    // not marked: not yet known is not refused.
-    _noAccessLabel.hidden = !noAccess;
-    _titleLabel.textColor = noAccess ? UIColor.secondaryLabelColor : UIColor.labelColor;
+    _nameLabel.textColor = noAccess ? UIColor.secondaryLabelColor : UIColor.labelColor;
     _sizeLabel.textColor = noAccess ? UIColor.secondaryLabelColor : UIColor.labelColor;
-    for (UIView *view in _ownersRow.arrangedSubviews) [view removeFromSuperview];
-    NSUInteger shown = MIN(owners.count, (NSUInteger)3);
-    for (NSUInteger index = 0; index < shown; index++) {
-        if (index > 0) {
-            UIImageView *link = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"link"
-                withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:10 weight:UIImageSymbolWeightSemibold]]];
-            link.tintColor = UIColor.tertiaryLabelColor;
-            [_ownersRow addArrangedSubview:link];
-        }
-        NSString *owner = owners[index];
-        NSString *name = wq_display_name(owner) ?: owner;
-        WQMBackupIconDisc *disc = [[WQMBackupIconDisc alloc] initWithDiameter:16 iconSide:16];
-        [disc setBundleIdentifier:owner displayName:name];
-        [disc setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        UILabel *label = [UILabel new];
-        label.font = WQMScaledFont(11.5, UIFontWeightMedium, UIFontTextStyleCaption1, 20);
-        label.textColor = UIColor.labelColor;
-        label.text = name;
-        label.numberOfLines = 0;
-        label.lineBreakMode = NSLineBreakByCharWrapping;
-        UIStackView *chip = [[UIStackView alloc] initWithArrangedSubviews:@[disc, label]];
-        chip.spacing = 4;
-        chip.alignment = UIStackViewAlignmentCenter;
-        [_ownersRow addArrangedSubview:chip];
-    }
-    if (owners.count > shown) {
-        UILabel *more = [UILabel new];
-        more.font = WQMScaledFont(11.5, UIFontWeightMedium, UIFontTextStyleCaption1, 20);
-        more.textColor = UIColor.secondaryLabelColor;
-        more.text = [NSString stringWithFormat:@"+%lu", (unsigned long)(owners.count - shown)];
-        [_ownersRow addArrangedSubview:more];
-    }
-    _ownersRow.hidden = owners.count == 0;
+    self.accessibilityLabel = [NSString stringWithFormat:@"%@，%@，%@", name, identifier, size];
 }
 
 - (void)setHighlighted:(BOOL)highlighted animated:(BOOL)animated
@@ -938,15 +936,11 @@ static NSString *WQMContainersEntrySizeText(WQMContainerEntry *entry)
     WQMContainerEntry *entry = [self entryAtIndexPath:indexPath];
     if (!entry) return [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     WQMContainerRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"container" forIndexPath:indexPath];
-    NSString *title = entry.identifier ?: entry.path;
-    // Title, owner icons with names, and size only: no detail line
-    // (本机 App / 名称指向，未确认 / 可清理 and the like are gone).
-    [cell configureWithTitle:title
-                   monospace:YES
-                      owners:entry.owners
-                        size:[self sizeTextForEntry:entry]
-                    readable:entry.readable
-                    noAccess:entry.probed && !entry.readable];
+    [cell configureWithIdentifier:entry.identifier ?: entry.path
+                           owners:entry.owners
+                             size:[self sizeTextForEntry:entry]
+                         readable:entry.readable
+                         noAccess:entry.probed && !entry.readable];
     cell.accessibilityIdentifier = [NSString stringWithFormat:@"containers.row.%ld.%ld",
                                     (long)indexPath.section, (long)indexPath.row];
     cell.accessibilityHint = entry.readable ? WQML(@"CONTAINERS_BROWSE", @"只读浏览") : nil;

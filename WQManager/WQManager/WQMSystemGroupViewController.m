@@ -58,9 +58,9 @@ static NSAttributedString *WQMSystemGroupSizeText(NSString *formatted)
     return text;
 }
 
-/// One system-group row in the App-group row style: a soft capsule,
-/// the group name over its Chinese name, the size on the right and a
-/// chevron. Tapping browses the group.
+/// One system-group row in the home app-list style: the icon on a round
+/// disc at the left, the Chinese name over the group identifier, the
+/// size on the right and a chevron. Tapping browses the group.
 @interface WQMSystemGroupCell : UITableViewCell
 @property (nonatomic, strong) WQMBackupIconDisc *iconDisc;
 @property (nonatomic, strong) UILabel *nameLabel;
@@ -82,32 +82,41 @@ static NSAttributedString *WQMSystemGroupSizeText(NSString *formatted)
 
         UIView *capsule = [UIView new];
         capsule.backgroundColor = WQMSoftFillColor();
-        capsule.layer.cornerRadius = 22;
+        capsule.layer.cornerRadius = 30;
         capsule.layer.cornerCurve = kCACornerCurveContinuous;
         capsule.translatesAutoresizingMaskIntoConstraints = NO;
         [self.contentView addSubview:capsule];
 
         _capsule = capsule;
 
+        // Name over identifier, as on the home app list: 16pt semibold
+        // over 12pt monospaced secondary, each on one line, cut in the
+        // middle so the head and the tail stay readable.
         _nameLabel = [UILabel new];
-        _nameLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleFootnote]
-            scaledFontForFont:[UIFont monospacedSystemFontOfSize:12.5 weight:UIFontWeightSemibold]
-            maximumPointSize:22];
+        _nameLabel.font = WQMScaledFont(16, UIFontWeightSemibold, UIFontTextStyleBody, 40);
         _nameLabel.textColor = UIColor.labelColor;
-        _nameLabel.numberOfLines = 0;
-        _nameLabel.lineBreakMode = NSLineBreakByCharWrapping;
+        _nameLabel.numberOfLines = 1;
+        _nameLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
 
         _detailLabel = [UILabel new];
-        _detailLabel.font = WQMScaledFont(11.5, UIFontWeightMedium, UIFontTextStyleCaption1, 20);
-        _detailLabel.textColor = UIColor.labelColor;
-        _detailLabel.numberOfLines = 0;
-        _detailLabel.lineBreakMode = NSLineBreakByCharWrapping;
+        _detailLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleFootnote]
+            scaledFontForFont:[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular]
+            maximumPointSize:22];
+        _detailLabel.textColor = UIColor.secondaryLabelColor;
+        _detailLabel.numberOfLines = 1;
+        _detailLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
 
+        for (UILabel *label in @[_nameLabel, _detailLabel]) {
+            [label setContentHuggingPriority:UILayoutPriorityDefaultLow
+                                     forAxis:UILayoutConstraintAxisHorizontal];
+            [label setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                                   forAxis:UILayoutConstraintAxisHorizontal];
+        }
         UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[_nameLabel, _detailLabel]];
         texts.axis = UILayoutConstraintAxisVertical;
-        texts.alignment = UIStackViewAlignmentLeading;
+        texts.alignment = UIStackViewAlignmentFill;
         texts.spacing = 4;
-        [texts setContentHuggingPriority:UILayoutPriorityDefaultLow - 1
+        [texts setContentHuggingPriority:UILayoutPriorityDefaultLow
                                  forAxis:UILayoutConstraintAxisHorizontal];
         [texts setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
                                                forAxis:UILayoutConstraintAxisHorizontal];
@@ -135,29 +144,38 @@ static NSAttributedString *WQMSystemGroupSizeText(NSString *formatted)
         [chevron setContentCompressionResistancePriority:UILayoutPriorityRequired
                                                   forAxis:UILayoutConstraintAxisHorizontal];
 
-        _iconDisc = [[WQMBackupIconDisc alloc] initWithDiameter:36 iconSide:24];
+        // Same disc as the home app list: 48pt white circle, 30pt icon.
+        _iconDisc = [[WQMBackupIconDisc alloc] initWithDiameter:48 iconSide:30];
+        _iconDisc.iconView.cornerRatio = 8.0 / 30;
         [_iconDisc setContentHuggingPriority:UILayoutPriorityRequired
                                      forAxis:UILayoutConstraintAxisHorizontal];
+        [_iconDisc setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                                   forAxis:UILayoutConstraintAxisHorizontal];
+        UIStackView *lead = [[UIStackView alloc] initWithArrangedSubviews:@[_iconDisc, texts]];
+        lead.spacing = 12;
+        lead.alignment = UIStackViewAlignmentCenter;
+        [lead setContentHuggingPriority:UILayoutPriorityDefaultLow
+                                forAxis:UILayoutConstraintAxisHorizontal];
+        [lead setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                              forAxis:UILayoutConstraintAxisHorizontal];
         UIStackView *row = [[UIStackView alloc]
-            initWithArrangedSubviews:@[_iconDisc, texts, _sizeLabel, chevron]];
+            initWithArrangedSubviews:@[lead, _sizeLabel, chevron]];
         row.spacing = 10;
         row.alignment = UIStackViewAlignmentCenter;
         row.translatesAutoresizingMaskIntoConstraints = NO;
         [capsule addSubview:row];
 
-        NSLayoutConstraint *bottom = [capsule.bottomAnchor
-            constraintEqualToAnchor:self.contentView.bottomAnchor constant:-8];
-        bottom.priority = 999;
+        // Home app-list geometry: card 5pt above and below the row,
+        // content inset 9pt inside the card.
         [NSLayoutConstraint activateConstraints:@[
-            [capsule.topAnchor constraintEqualToAnchor:self.contentView.topAnchor],
+            [capsule.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:5],
+            [capsule.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-5],
             [capsule.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
             [capsule.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
-            bottom,
-            [row.topAnchor constraintEqualToAnchor:capsule.topAnchor constant:11],
-            [row.leadingAnchor constraintEqualToAnchor:capsule.leadingAnchor constant:18],
-            [row.trailingAnchor constraintEqualToAnchor:capsule.trailingAnchor constant:-12],
-            [row.bottomAnchor constraintEqualToAnchor:capsule.bottomAnchor constant:-11],
-            [capsule.heightAnchor constraintGreaterThanOrEqualToConstant:58],
+            [row.topAnchor constraintEqualToAnchor:capsule.topAnchor constant:9],
+            [row.leadingAnchor constraintEqualToAnchor:capsule.leadingAnchor constant:9],
+            [row.trailingAnchor constraintEqualToAnchor:capsule.trailingAnchor constant:-9],
+            [row.bottomAnchor constraintEqualToAnchor:capsule.bottomAnchor constant:-9],
         ]];
     }
     return self;
@@ -371,11 +389,11 @@ static NSAttributedString *WQMSystemGroupSizeText(NSString *formatted)
     else if ([name containsString:@"nsurlstor"]) iconBundle = @"com.apple.mobilesafari";
     [cell.iconDisc setBundleIdentifier:iconBundle
                            displayName:WQMSystemGroupChineseName(name)];
-    cell.nameLabel.text = name;
-    cell.detailLabel.text = WQMSystemGroupChineseName(name);
+    cell.nameLabel.text = WQMSystemGroupChineseName(name);
+    cell.detailLabel.text = name;
     cell.sizeLabel.text = size;
     cell.accessibilityLabel = [NSString stringWithFormat:@"%@，%@，%@",
-                               cell.detailLabel.text, name, size];
+                               cell.nameLabel.text, name, size];
     return cell;
 }
 

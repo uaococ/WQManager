@@ -4,7 +4,7 @@
 #import "WQBulkListing.h"
 #import "WQMPerf.h"
 #import "WQMAppModel.h"
-#import "WQMAppIconView.h"
+#import "WQMBackupListCells.h"
 #import "WQMContainerOverview.h"
 #import "WQLaunchServices.h"
 #import "WQMFileAudit.h"
@@ -114,13 +114,14 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 /// One match: the owning app's icon, the name on one line with the search
 /// words marked, then size, app and folder on one line under it.
 @interface WQMSearchResultCell : UITableViewCell
+@property (nonatomic, strong, readonly) UIView *cardView;
 - (void)configureWithFile:(WQMAuditFile *)file query:(nullable NSString *)query
                  noAccess:(BOOL)noAccess readOnly:(BOOL)readOnly;
 @end
 
 @implementation WQMSearchResultCell {
     UIView *_card;
-    WQMAppIconView *_appIcon;
+    WQMBackupIconDisc *_iconDisc;
     UILabel *_nameLabel;
     UILabel *_metaLabel;
 }
@@ -130,21 +131,34 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
     if (self) {
         self.backgroundColor = UIColor.clearColor;
+        self.backgroundConfiguration = [UIBackgroundConfiguration clearConfiguration];
+        self.contentView.backgroundColor = UIColor.clearColor;
         self.selectionStyle = UITableViewCellSelectionStyleNone;
-        // One card per result, like the trash list: white
-        // surface, radius 30, 5pt above and below (10 between cards).
+        // One card per result: white surface, radius 30, 5pt above and
+        // below (10 between cards), as on the home app list.
         _card = [UIView new];
+        _cardView = _card;
         _card.translatesAutoresizingMaskIntoConstraints = NO;
         _card.backgroundColor = WQMTheme.surfaceColor;
         _card.layer.cornerRadius = 30;
         _card.layer.cornerCurve = kCACornerCurveContinuous;
         [self.contentView addSubview:_card];
 
-        _appIcon = [[WQMAppIconView alloc] initWithSide:46];
-        _appIcon.showsLoadingPlaceholder = YES;
+        // The owning app's icon as on the home app list: a 30pt icon on
+        // a 48pt round disc at the left. The card here is white, so the
+        // disc takes the soft fill the home card wears, to stay a
+        // visible circle.
+        _iconDisc = [[WQMBackupIconDisc alloc] initWithDiameter:48 iconSide:30];
+        _iconDisc.backgroundColor = WQMSoftFillColor();
+        _iconDisc.iconView.cornerRatio = 8.0 / 30;
+        _iconDisc.iconView.showsLoadingPlaceholder = YES;
+        [_iconDisc setContentHuggingPriority:UILayoutPriorityRequired
+                                     forAxis:UILayoutConstraintAxisHorizontal];
+        [_iconDisc setContentCompressionResistancePriority:UILayoutPriorityRequired
+                                                   forAxis:UILayoutConstraintAxisHorizontal];
 
         _nameLabel = [UILabel new];
-        _nameLabel.font = WQMScaledFont(15, UIFontWeightSemibold, UIFontTextStyleSubheadline, 26);
+        _nameLabel.font = WQMScaledFont(16, UIFontWeightSemibold, UIFontTextStyleBody, 40);
         _nameLabel.textColor = UIColor.labelColor;
         // One line: a long name keeps its head and its extension, and the
         // middle is the ellipsis.
@@ -158,28 +172,40 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
         _metaLabel.numberOfLines = 1;
         _metaLabel.lineBreakMode = NSLineBreakByTruncatingTail;
 
+        for (UILabel *label in @[_nameLabel, _metaLabel]) {
+            [label setContentHuggingPriority:UILayoutPriorityDefaultLow
+                                     forAxis:UILayoutConstraintAxisHorizontal];
+            [label setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                                   forAxis:UILayoutConstraintAxisHorizontal];
+        }
         UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[_nameLabel, _metaLabel]];
         texts.axis = UILayoutConstraintAxisVertical;
-        texts.spacing = 3;
+        texts.spacing = 4;
         texts.alignment = UIStackViewAlignmentFill;
+        [texts setContentHuggingPriority:UILayoutPriorityDefaultLow
+                                 forAxis:UILayoutConstraintAxisHorizontal];
+        [texts setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                               forAxis:UILayoutConstraintAxisHorizontal];
 
         // App icon, then name over size/app/folder.
         UIStackView *row = [[UIStackView alloc]
-            initWithArrangedSubviews:@[_appIcon, texts]];
+            initWithArrangedSubviews:@[_iconDisc, texts]];
         row.spacing = 12;
         row.alignment = UIStackViewAlignmentCenter;
         row.translatesAutoresizingMaskIntoConstraints = NO;
         [_card addSubview:row];
 
+        // Home app-list geometry: content inset 9pt inside the card, so
+        // the row is the home row's height (48pt disc + 9 + 9 + 5 + 5).
         [NSLayoutConstraint activateConstraints:@[
             [_card.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:5],
             [_card.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-5],
             [_card.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
             [_card.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
-            [row.topAnchor constraintEqualToAnchor:_card.topAnchor constant:14],
-            [row.bottomAnchor constraintEqualToAnchor:_card.bottomAnchor constant:-14],
-            [row.leadingAnchor constraintEqualToAnchor:_card.leadingAnchor constant:20],
-            [row.trailingAnchor constraintEqualToAnchor:_card.trailingAnchor constant:-20],
+            [row.topAnchor constraintEqualToAnchor:_card.topAnchor constant:9],
+            [row.bottomAnchor constraintEqualToAnchor:_card.bottomAnchor constant:-9],
+            [row.leadingAnchor constraintEqualToAnchor:_card.leadingAnchor constant:9],
+            [row.trailingAnchor constraintEqualToAnchor:_card.trailingAnchor constant:-9],
         ]];
     }
     return self;
@@ -190,7 +216,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     NSString *name = file.relativePath.lastPathComponent;
     // No access: greyed; the wording in the meta line carries the
     // mark. A reused cell gets its colours back.
-    _appIcon.alpha = noAccess ? 0.45 : 1;
+    _iconDisc.alpha = noAccess ? 0.45 : 1;
     _nameLabel.textColor = noAccess ? UIColor.secondaryLabelColor : UIColor.labelColor;
 
     // Every occurrence of the search words in the name, whatever the case.
@@ -209,7 +235,8 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     }
     _nameLabel.attributedText = title;
 
-    [_appIcon showBundleIdentifier:file.bundleIdentifier displayName:file.appName];
+    [_iconDisc showIconForBundleIdentifier:file.bundleIdentifier
+                               displayName:file.appName animated:YES];
     NSString *folder = file.relativePath.stringByDeletingLastPathComponent;
     // Below the name: size first, then app and folder.
     NSString *size = WQMFormatBytes(file.bytes);
@@ -365,7 +392,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     self.tableView.backgroundColor = UIColor.clearColor;
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 84;
+    self.tableView.estimatedRowHeight = 76;
     self.tableView.sectionHeaderTopPadding = 0;
     self.tableView.contentInset = UIEdgeInsetsMake(12, 0, 24, 0);
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
@@ -1166,7 +1193,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     if (!path.length) return nil;
     NSString *name = file.relativePath.lastPathComponent ?: @"";
     __weak typeof(self) weakSelf = self;
-    return [UIContextMenuConfiguration configurationWithIdentifier:nil
+    return [UIContextMenuConfiguration configurationWithIdentifier:indexPath
                                                     previewProvider:nil
                                                      actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
         __strong typeof(weakSelf) self = weakSelf;
@@ -1195,6 +1222,39 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
         [actions addObject:deleteAction];
         return [UIMenu menuWithTitle:name children:actions];
     }];
+}
+
+/// The row is a white card inset inside a clear cell; the system preview
+/// of the whole cell paints its own white backing behind the card, which
+/// read as a second, larger card around the selected row. Clip the
+/// preview to the card itself, as the backup page does. The menu is
+/// unchanged.
+- (nullable UITargetedPreview *)tableView:(UITableView *)tableView
+    previewForHighlightingContextMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
+{
+    return [self cardPreviewForConfiguration:configuration inTableView:tableView];
+}
+
+- (nullable UITargetedPreview *)tableView:(UITableView *)tableView
+    previewForDismissingContextMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
+{
+    return [self cardPreviewForConfiguration:configuration inTableView:tableView];
+}
+
+- (nullable UITargetedPreview *)cardPreviewForConfiguration:(UIContextMenuConfiguration *)configuration
+                                               inTableView:(UITableView *)tableView
+{
+    id identifier = configuration.identifier;
+    NSIndexPath *indexPath = [identifier isKindOfClass:NSIndexPath.class] ? identifier : nil;
+    UITableViewCell *cell = indexPath ? [tableView cellForRowAtIndexPath:indexPath] : nil;
+    if (![cell isKindOfClass:WQMSearchResultCell.class]) return nil;
+    WQMSearchResultCell *row = (WQMSearchResultCell *)cell;
+    [row layoutIfNeeded];
+    UIPreviewParameters *parameters = [UIPreviewParameters new];
+    parameters.backgroundColor = UIColor.clearColor;
+    parameters.visiblePath = [UIBezierPath bezierPathWithRoundedRect:row.cardView.frame
+                                                        cornerRadius:row.cardView.layer.cornerRadius];
+    return [[UITargetedPreview alloc] initWithView:row parameters:parameters];
 }
 
 /// Tapping a match goes straight to the folder it lives in; the long-press
