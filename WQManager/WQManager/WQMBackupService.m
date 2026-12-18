@@ -9,6 +9,7 @@
 #import "WQAccessSafety.h"
 
 #import <errno.h>
+#import <stdio.h>
 #import <math.h>
 #import <fcntl.h>
 #import <sys/stat.h>
@@ -468,6 +469,10 @@ static BOOL WQMSyncDirectory(NSString *path)
 
         WQMBackupRecord *record = nil;
         NSString *finalPath = nil;
+        // Set only once our staging folder has actually been renamed into
+        // place. Failure cleanup may delete finalPath only then; a folder
+        // someone else created at that path is never ours to remove.
+        BOOL publishedByUs = NO;
         [self reportPhase:WQMBackupPhaseCopy fraction:1];
         [self reportPhase:WQMBackupPhaseCheck fraction:1];
         if (!failure && self.destinationPath.length) {
@@ -477,10 +482,13 @@ static BOOL WQMSyncDirectory(NSString *path)
             if (![fm createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:&fileError]) {
                 failure = fileError.localizedDescription ?: WQML(@"BACKUP_ERROR_SYNC", @"无法将备份写入磁盘");
                 finalPath = nil;
-            } else if (rename(staging.fileSystemRepresentation, finalPath.fileSystemRepresentation) != 0) {
+            } else if (renameatx_np(AT_FDCWD, staging.fileSystemRepresentation,
+                                     AT_FDCWD, finalPath.fileSystemRepresentation,
+                                     RENAME_EXCL) != 0) {
                 failure = [NSString stringWithFormat:WQML(@"BACKUP_ERROR_PUBLISH", @"无法发布备份（errno %d）"), errno];
                 finalPath = nil;   // something else was there: not ours to remove
             } else {
+                publishedByUs = YES;
                 (void)WQMSyncDirectory(root);
                 NSString *validationError = nil;
                 record = [WQMBackupRecord recordAtPath:finalPath error:&validationError];
@@ -496,10 +504,15 @@ static BOOL WQMSyncDirectory(NSString *path)
                 finalPath = [root stringByAppendingPathComponent:
                              [NSString stringWithFormat:@"%@-%lu", baseName, (unsigned long)sequence++]];
             }
-            if (rename(staging.fileSystemRepresentation, finalPath.fileSystemRepresentation) != 0) {
+            if (renameatx_np(AT_FDCWD, staging.fileSystemRepresentation,
+                              AT_FDCWD, finalPath.fileSystemRepresentation,
+                              RENAME_EXCL) != 0) {
+                // Includes losing the race for finalPath: whatever is there
+                // now was not created by us and must be left alone.
                 failure = [NSString stringWithFormat:
                            WQML(@"BACKUP_ERROR_PUBLISH", @"无法发布备份（errno %d）"), errno];
             } else {
+                publishedByUs = YES;
                 (void)WQMSyncDirectory(root);
                 NSString *validationError = nil;
                 record = [WQMBackupRecord recordAtPath:finalPath error:&validationError];
@@ -509,7 +522,7 @@ static BOOL WQMSyncDirectory(NSString *path)
 
         if (failure) {
             if ([fm fileExistsAtPath:staging]) [fm removeItemAtPath:staging error:nil];
-            if (finalPath && [fm fileExistsAtPath:finalPath]) {
+            if (publishedByUs && finalPath && [fm fileExistsAtPath:finalPath]) {
                 [fm removeItemAtPath:finalPath error:nil];
                 (void)WQMSyncDirectory(root);
             }

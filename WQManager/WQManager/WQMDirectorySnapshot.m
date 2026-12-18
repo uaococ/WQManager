@@ -265,6 +265,19 @@ static const NSInteger WQMSnapshotVersionValue = 1;
     if (name.length == 0) {
         return @"app.plist";
     }
+    if (![name isEqualToString:bundleIdentifier]) {
+        // Sanitising or truncating changed the name: two different bundle
+        // ids could land on the same file and overwrite each other's
+        // snapshots. A short hash of the full id keeps them apart.
+        // Ordinary bundle ids are untouched, so existing files keep
+        // their names.
+        unsigned long long hash = 1469598103934665603ULL;
+        for (NSUInteger index = 0; index < bundleIdentifier.length; index++) {
+            hash ^= [bundleIdentifier characterAtIndex:index];
+            hash *= 1099511628211ULL;
+        }
+        [name appendFormat:@"-%08llx", hash & 0xffffffffULL];
+    }
     return [name stringByAppendingPathExtension:@"plist"];
 }
 
@@ -447,21 +460,6 @@ static const NSInteger WQMSnapshotVersionValue = 1;
     return snapshots;
 }
 
-+ (WQMDirectorySnapshot *)latestForBundleIdentifier:(NSString *)bundleIdentifier
-{
-    return [self snapshotsForBundleIdentifier:bundleIdentifier].lastObject;
-}
-
-+ (void)removeSnapshotsForBundleIdentifier:(NSString *)bundleIdentifier
-{
-    if (bundleIdentifier.length == 0) {
-        return;
-    }
-    @synchronized (self) {
-        [[NSFileManager defaultManager] removeItemAtPath:[self filePathForBundleIdentifier:bundleIdentifier]
-                                                  error:NULL];
-    }
-}
 
 
 

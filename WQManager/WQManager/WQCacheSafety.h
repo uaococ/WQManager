@@ -4,7 +4,6 @@
 #import <Foundation/Foundation.h>
 #import <errno.h>
 #import <limits.h>
-#import <stdlib.h>
 #import <sys/stat.h>
 
 // Checks every existing component, including the final component when present,

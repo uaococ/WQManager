@@ -1,5 +1,4 @@
 #import <UIKit/UIKit.h>
-#import "WQMAppModel.h"
 #import "WQMDeviceStorage.h"
 
 NS_ASSUME_NONNULL_BEGIN
@@ -26,7 +25,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong, readonly) UIControl *changeButton;
 /// The Batch Backup chip.
 @property (nonatomic, strong, readonly) WQMAppsTile *batchBackupTile;
-/// The big App-data figure: tapping it opens Large Files.
+/// The big App-data figure: tapping it opens file search.
 @property (nonatomic, strong, readonly) UIControl *usedButton;
 - (void)setStorage:(WQMStorageSplit)split
          fractions:(NSArray<NSNumber *> *)fractions

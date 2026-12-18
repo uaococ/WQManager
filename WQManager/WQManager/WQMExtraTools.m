@@ -13,10 +13,12 @@
 #import "WQMFileAccessMark.h"
 #import "WQMLanguageManager.h"
 #import "WQMCacheService.h"
+#import "WQCacheSafety.h"
 #import "WQMOperationStore.h"
 #import "WQMSafetyPolicy.h"
 #import "WQMTheme.h"
 #import <dlfcn.h>
+#import <errno.h>
 #import <sys/stat.h>
 #include <unistd.h>
 #import <zlib.h>
@@ -37,8 +39,10 @@ static void WQMShowMessage(UIViewController *presenter, NSString *title, NSStrin
 
 static NSString *WQMUniquePath(NSString *path)
 {
-    NSFileManager *fm = NSFileManager.defaultManager;
-    if (![fm fileExistsAtPath:path]) return path;
+    // lstat, not fileExistsAtPath: a broken symlink occupies its name, and
+    // writing "through" it would land wherever it points.
+    struct stat st;
+    if (lstat(path.fileSystemRepresentation, &st) != 0) return path;
     NSString *dir = path.stringByDeletingLastPathComponent;
     NSString *base = path.lastPathComponent.stringByDeletingPathExtension;
     NSString *ext = path.pathExtension;
@@ -47,7 +51,7 @@ static NSString *WQMUniquePath(NSString *path)
             ? [NSString stringWithFormat:@"%@ %lu.%@", base, (unsigned long)i, ext]
             : [NSString stringWithFormat:@"%@ %lu", base, (unsigned long)i];
         NSString *candidate = [dir stringByAppendingPathComponent:name];
-        if (![fm fileExistsAtPath:candidate]) return candidate;
+        if (lstat(candidate.fileSystemRepresentation, &st) != 0) return candidate;
     }
     return path;
 }
@@ -351,18 +355,64 @@ BOOL wqm_token_covers_path(NSString *path)
     [alert addAction:[UIAlertAction actionWithTitle:WQML(@"CLEAR_APP_DATA", @"清空数据")
                                               style:UIAlertActionStyleDestructive
                                             handler:^(__unused UIAlertAction *action) {
+        // Snapshot the identity the user confirmed; the model may be
+        // refreshed while the work below runs.
         NSString *container = app.containerPath;
+        NSString *bundleIdentifier = app.bundleIdentifier;
+        BOOL identityKnown = app.identityKnown;
+        dev_t containerDevice = app.containerDevice;
+        ino_t containerInode = app.containerInode;
         WQMOperationRecord *operation = [WQMOperationStore beginOperation:WQMOperationKindClearData
-                                                         bundleIdentifier:app.bundleIdentifier];
+                                                         bundleIdentifier:bundleIdentifier];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            BOOL borrowed = wq_grant_acquire(container);
-            BOOL ok = YES;
-            for (NSString *relative in @[@"Documents", @"Library", @"tmp"]) {
-                NSString *dir = [container stringByAppendingPathComponent:relative];
-                unsigned long long freed = 0;
-                if (!wq_purge_contents(dir, &freed)) {
+            // The same validation the cache cleaner and restore apply
+            // before deleting (WQMCacheService / WQMRestoreValidateApp):
+            // a failed grant, a changed container, a label that no longer
+            // matches, a protected path or a running app all stop the
+            // purge instead of being ignored.
+            BOOL borrowed = container.length > 0 && wq_grant_acquire(container);
+            BOOL ok = borrowed && identityKnown && bundleIdentifier.length > 0 &&
+                container.isAbsolutePath &&
+                ![WQMSafetyPolicy isProtectedSystemPath:container] &&
+                !wq_is_backup_storage_path(container) &&
+                wq_app_run_state(bundleIdentifier) != WQAppRunStateRunning;
+            if (ok) {
+                struct stat identity = {0};
+                ok = wq_stat(container, &identity) && S_ISDIR(identity.st_mode) &&
+                    identity.st_dev == containerDevice &&
+                    identity.st_ino == containerInode &&
+                    [wq_container_label(container) isEqualToString:bundleIdentifier];
+            }
+            if (ok) {
+                for (NSString *relative in @[@"Documents", @"Library", @"tmp"]) {
+                    NSString *dir = [container stringByAppendingPathComponent:relative];
+                    if ([WQMSafetyPolicy isProtectedSystemPath:dir] ||
+                        wq_is_backup_storage_path(dir) ||
+                        !WQCacheSafetyTargetMatchesContainer(dir, container, relative)) {
+                        ok = NO;
+                        break;
+                    }
+                }
+            }
+            if (ok) {
+                for (NSString *relative in @[@"Documents", @"Library", @"tmp"]) {
+                    NSString *dir = [container stringByAppendingPathComponent:relative];
+                    unsigned long long freed = 0;
+                    // A missing folder counts as done inside
+                    // wq_purge_contents; any NO is a real partial failure
+                    // and must not be reported as success.
+                    if (!wq_purge_contents(dir, &freed)) {
+                        ok = NO;
+                        continue;
+                    }
                     struct stat st;
-                    if (wq_stat(dir, &st)) ok = NO;
+                    if (wq_stat(dir, &st)) {
+                        NSError *listError = nil;
+                        NSArray<NSString *> *left =
+                            [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir
+                                                                               error:&listError];
+                        if (!left || left.count) ok = NO;
+                    }
                 }
             }
             if (borrowed) wq_grant_release(container);
@@ -450,6 +500,40 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
     return out;
 }
 
+/// Creates `parent` (which must be `directory` or below it) one level at a
+/// time, refusing to follow a symlink at any level, so an archive entry
+/// cannot be written outside the extraction folder through a planted link.
+static BOOL WQMZipEnsureParentDirectory(NSString *directory, NSString *parent)
+{
+    NSString *base = directory.stringByStandardizingPath;
+    NSString *target = parent.stringByStandardizingPath;
+    if (![target isEqualToString:base] &&
+        ![target hasPrefix:[base stringByAppendingString:@"/"]]) return NO;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *current = base;
+    struct stat st;
+    // The extraction folder itself is where the user already is, so it may
+    // be a link to a folder; every level the archive adds below it may not.
+    if (stat(current.fileSystemRepresentation, &st) != 0 || !S_ISDIR(st.st_mode)) return NO;
+    if ([target isEqualToString:base]) return YES;
+    NSString *relative = [target substringFromIndex:base.length + 1];
+    for (NSString *component in relative.pathComponents) {
+        if (!component.length || [component isEqualToString:@"."] ||
+            [component isEqualToString:@".."]) return NO;
+        current = [current stringByAppendingPathComponent:component];
+        if (lstat(current.fileSystemRepresentation, &st) == 0) {
+            if (!S_ISDIR(st.st_mode)) return NO;   // includes symlinks
+            continue;
+        }
+        if (errno != ENOENT) return NO;
+        if (![fm createDirectoryAtPath:current withIntermediateDirectories:NO
+                            attributes:nil error:nil]) return NO;
+        if (lstat(current.fileSystemRepresentation, &st) != 0 ||
+            !S_ISDIR(st.st_mode)) return NO;
+    }
+    return YES;
+}
+
 @interface WQMExtraTools (ZIPPrivate)
 + (nullable NSString *)writeZipForPaths:(NSArray<NSString *> *)paths
                             inDirectory:(NSString *)directory
@@ -525,7 +609,10 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
         for (NSString *relative in enumerator) {
             NSString *full = [path stringByAppendingPathComponent:relative];
             BOOL childIsDirectory = NO;
-            [fm fileExistsAtPath:full isDirectory:&childIsDirectory];
+            if (![fm fileExistsAtPath:full isDirectory:&childIsDirectory]) {
+                if (failure) *failure = relative.lastPathComponent;
+                return nil;
+            }
             NSString *name = [path.lastPathComponent
                 stringByAppendingPathComponent:relative];
             if (childIsDirectory) name = [name stringByAppendingString:@"/"];
@@ -533,8 +620,18 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
         }
     }
 
+    // This writer builds the whole archive in memory and uses the classic
+    // (non-ZIP64) fields, so anything past these limits must fail honestly
+    // instead of truncating a count or size and reporting success.
+    static const NSUInteger kWQMZipMaxEntries = 65534;
+    static const unsigned long long kWQMZipMaxTotalBytes = 1024ULL * 1024 * 1024;
+    if (entries.count > kWQMZipMaxEntries) {
+        if (failure) *failure = WQML(@"ZIP_TOO_MANY_FILES", @"文件太多，无法压缩成一个 ZIP。");
+        return nil;
+    }
     NSMutableData *zip = [NSMutableData new];
     NSMutableData *central = [NSMutableData new];
+    unsigned long long totalRawBytes = 0;
     for (NSArray *entry in entries) {
         NSString *name = entry[0];
         NSData *nameData = [name dataUsingEncoding:NSUTF8StringEncoding];
@@ -542,6 +639,13 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
             ? [NSData dataWithContentsOfFile:entry[1]] : nil;
         if ([entry[1] isKindOfClass:NSString.class] && !raw) {
             if (failure) *failure = name;
+            return nil;
+        }
+        totalRawBytes += raw.length;
+        if (nameData.length > 0xffff || raw.length > 0xffffffffULL ||
+            totalRawBytes > kWQMZipMaxTotalBytes ||
+            zip.length > 0xffffffffULL) {
+            if (failure) *failure = WQML(@"ZIP_TOO_LARGE", @"文件太大，无法处理这个 ZIP。");
             return nil;
         }
         NSData *stored = raw.length ? WQMDeflate(raw) : nil;
@@ -594,7 +698,13 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
         : WQML(@"ZIP_ARCHIVE_NAME", @"归档");
     NSString *zipPath = WQMUniquePath([directory stringByAppendingPathComponent:
                                        [base stringByAppendingPathExtension:@"zip"]]);
-    if (![zip writeToFile:zipPath atomically:NO]) {
+    NSError *writeError = nil;
+    if (![zip writeToFile:zipPath options:NSDataWritingWithoutOverwriting error:&writeError]) {
+        // Never leave a partial archive behind to be mistaken for a result.
+        struct stat partial;
+        if (lstat(zipPath.fileSystemRepresentation, &partial) == 0 && S_ISREG(partial.st_mode)) {
+            [fm removeItemAtPath:zipPath error:nil];
+        }
         if (failure) *failure = zipPath.lastPathComponent;
         return nil;
     }
@@ -635,6 +745,19 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
 + (BOOL)extractZip:(NSString *)path toDirectory:(NSString *)directory
            failure:(NSString **)failure
 {
+    // The whole archive and each entry are held in memory, so sizes are
+    // capped and anything past a cap fails instead of exhausting memory.
+    static const unsigned long long kWQMZipMaxArchiveBytes = 1024ULL * 1024 * 1024;
+    static const unsigned long long kWQMZipMaxEntryBytes = 512ULL * 1024 * 1024;
+    static const unsigned long long kWQMZipMaxTotalExtracted = 2ULL * 1024 * 1024 * 1024;
+    static const NSUInteger kWQMZipMaxExtractEntries = 20000;
+    struct stat archiveStat;
+    if (lstat(path.fileSystemRepresentation, &archiveStat) != 0 ||
+        !S_ISREG(archiveStat.st_mode) ||
+        (unsigned long long)archiveStat.st_size > kWQMZipMaxArchiveBytes) {
+        if (failure) *failure = WQML(@"ZIP_TOO_LARGE", @"文件太大，无法处理这个 ZIP。");
+        return NO;
+    }
     NSData *zip = [NSData dataWithContentsOfFile:path];
     const uint8_t *bytes = zip.bytes;
     NSUInteger length = zip.length;
@@ -646,29 +769,74 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
     }
     if (eocd < 0) return NO;
     uint16_t count = WQMZipRead16(bytes + eocd + 10);
+    uint32_t centralSize = WQMZipRead32(bytes + eocd + 12);
     uint32_t centralOffset = WQMZipRead32(bytes + eocd + 16);
+    // ZIP64 sentinels and a central directory that does not fit before the
+    // end record are not archives this reader can trust.
+    if (count == 0xffff || centralSize == 0xffffffffu ||
+        centralOffset == 0xffffffffu ||
+        (NSUInteger)centralOffset + centralSize > (NSUInteger)eocd ||
+        count > kWQMZipMaxExtractEntries) {
+        if (failure) *failure = WQML(@"ZIP_EXTRACT_FAILED_BODY",
+                                     @"这个 ZIP 文件读不出来，或格式不受支持。");
+        return NO;
+    }
     NSFileManager *fm = NSFileManager.defaultManager;
     NSUInteger cursor = centralOffset;
+    unsigned long long totalExtracted = 0;
     for (uint16_t index = 0; index < count; index++) {
         if (cursor + 46 > length || WQMZipRead32(bytes + cursor) != 0x02014b50) return NO;
         uint16_t method = WQMZipRead16(bytes + cursor + 10);
+        uint32_t expectedCRC = WQMZipRead32(bytes + cursor + 16);
         uint32_t compressedSize = WQMZipRead32(bytes + cursor + 20);
         uint32_t rawSize = WQMZipRead32(bytes + cursor + 24);
         uint16_t nameLength = WQMZipRead16(bytes + cursor + 28);
         uint16_t extraLength = WQMZipRead16(bytes + cursor + 30);
         uint16_t commentLength = WQMZipRead16(bytes + cursor + 32);
+        uint32_t externalAttributes = WQMZipRead32(bytes + cursor + 38);
         uint32_t localOffset = WQMZipRead32(bytes + cursor + 42);
-        if (cursor + 46 + nameLength > length) return NO;
+        if (cursor + 46 + nameLength + extraLength + commentLength > length) return NO;
         NSString *name = [[NSString alloc]
             initWithBytes:bytes + cursor + 46 length:nameLength
                  encoding:NSUTF8StringEncoding];
         cursor += 46 + nameLength + extraLength + commentLength;
         if (!name.length || [name hasPrefix:@"/"] ||
-            [name.pathComponents containsObject:@".."]) continue;
+            [name.pathComponents containsObject:@".."] ||
+            [name rangeOfString:@"\0"].location != NSNotFound) {
+            if (failure) *failure = name ?: WQML(@"ZIP_EXTRACT_FAILED_BODY",
+                                                 @"这个 ZIP 文件读不出来，或格式不受支持。");
+            return NO;
+        }
+        // A symlink entry (Unix mode in the high external attributes) is
+        // refused outright: creating it would let a later entry write
+        // through it to somewhere outside the extraction folder.
+        uint32_t unixMode = externalAttributes >> 16;
+        if ((unixMode & S_IFMT) == S_IFLNK) {
+            if (failure) *failure = name;
+            return NO;
+        }
+        if (compressedSize == 0xffffffffu || rawSize == 0xffffffffu ||
+            rawSize > kWQMZipMaxEntryBytes) {
+            if (failure) *failure = name;
+            return NO;
+        }
+        totalExtracted += rawSize;
+        if (totalExtracted > kWQMZipMaxTotalExtracted) {
+            if (failure) *failure = WQML(@"ZIP_TOO_LARGE", @"文件太大，无法处理这个 ZIP。");
+            return NO;
+        }
         NSString *destination = [directory stringByAppendingPathComponent:name];
         if ([name hasSuffix:@"/"]) {
-            [fm createDirectoryAtPath:destination withIntermediateDirectories:YES
-                           attributes:nil error:nil];
+            struct stat existing;
+            if (lstat(destination.fileSystemRepresentation, &existing) == 0 &&
+                !S_ISDIR(existing.st_mode)) {
+                if (failure) *failure = name;
+                return NO;
+            }
+            if (!WQMZipEnsureParentDirectory(directory, destination)) {
+                if (failure) *failure = name;
+                return NO;
+            }
             continue;
         }
         if (localOffset + 30 > length ||
@@ -681,14 +849,25 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
         NSData *raw = nil;
         if (method == 0) raw = payload;
         else if (method == 8) raw = WQMInflate(payload, rawSize);
-        if (!raw) {
+        if (!raw || raw.length != rawSize ||
+            (uint32_t)crc32(0, raw.bytes, (uInt)raw.length) != expectedCRC) {
             if (failure) *failure = name;
             return NO;
         }
-        [fm createDirectoryAtPath:destination.stringByDeletingLastPathComponent
-      withIntermediateDirectories:YES attributes:nil error:nil];
+        if (!WQMZipEnsureParentDirectory(directory,
+                                         destination.stringByDeletingLastPathComponent)) {
+            if (failure) *failure = name;
+            return NO;
+        }
         destination = WQMUniquePath(destination);
-        if (![raw writeToFile:destination atomically:NO]) {
+        NSError *writeError = nil;
+        if (![raw writeToFile:destination options:NSDataWritingWithoutOverwriting
+                        error:&writeError]) {
+            struct stat partial;
+            if (lstat(destination.fileSystemRepresentation, &partial) == 0 &&
+                S_ISREG(partial.st_mode)) {
+                [fm removeItemAtPath:destination error:nil];
+            }
             if (failure) *failure = name;
             return NO;
         }
@@ -705,6 +884,27 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
     UITextView *_textView;
     UILabel *_readOnlyLabel;
     NSStringEncoding _encoding;
+    BOOL _loaded;
+    BOOL _writable;
+    BOOL _truncated;
+    BOOL _loadFailed;
+}
+
+// Editing is possible only once the whole file is loaded, known writable
+// and known not truncated; until then there is no save entry at all.
+- (void)updateEditorState
+{
+    BOOL canEdit = _loaded && _writable && !_truncated && !_loadFailed;
+    _textView.editable = canEdit;
+    self.navigationItem.rightBarButtonItem = canEdit
+        ? [[UIBarButtonItem alloc] initWithTitle:WQML(@"EDITOR_SAVE", @"保存")
+                                          style:UIBarButtonItemStyleDone
+                                         target:self action:@selector(saveTapped)]
+        : nil;
+    _readOnlyLabel.text = _truncated
+        ? WQML(@"EDITOR_TRUNCATED_READ_ONLY", @"超过 2 MB，只读（仅显示开头）")
+        : WQML(@"FILE_READ_ONLY", @"只读");
+    _readOnlyLabel.hidden = !(_loaded && !_writable) && !_truncated;
 }
 
 - (instancetype)initWithPath:(NSString *)path
@@ -756,31 +956,47 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakCheck) self = weakCheck;
             if (!self) return;
-            if (readOnly) {
-                self->_readOnlyLabel.hidden = NO;
-                return;
-            }
-            self->_textView.editable = YES;
-            self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
-                initWithTitle:WQML(@"EDITOR_SAVE", @"保存") style:UIBarButtonItemStyleDone
-                       target:self action:@selector(saveTapped)];
+            self->_writable = !readOnly;
+            [self updateEditorState];
         });
     });
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSData *data = [WQMExtraTools readDataAtPath:path maxBytes:2 * 1024 * 1024];
+        // One byte past the limit tells a file that exactly fits from one
+        // that was truncated; a truncated file is shown read-only, because
+        // saving the visible part would silently cut the original down.
+        const NSUInteger limit = 2 * 1024 * 1024;
+        NSData *data = [WQMExtraTools readDataAtPath:path maxBytes:limit + 1];
+        BOOL truncated = data.length > limit;
+        if (truncated) data = [data subdataWithRange:NSMakeRange(0, limit)];
         NSStringEncoding encoding = NSUTF8StringEncoding;
         NSString *text = data ? [[NSString alloc] initWithData:data
                                                       encoding:NSUTF8StringEncoding] : nil;
-        if (!text && data) {
+        if (!text && truncated && data.length) {
+            // The cut may land inside a multi-byte character.
+            for (NSUInteger trim = 1; trim <= 3 && trim < data.length && !text; trim++) {
+                text = [[NSString alloc]
+                    initWithData:[data subdataWithRange:NSMakeRange(0, data.length - trim)]
+                        encoding:NSUTF8StringEncoding];
+            }
+        }
+        if (!text && data && !truncated) {
             text = [NSString stringWithContentsOfFile:path usedEncoding:&encoding error:nil];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
             self->_encoding = encoding;
+            self->_loaded = YES;
+            self->_truncated = truncated;
+            self->_loadFailed = text == nil;
             self->_textView.text = text ?: @"";
-            if (!text) {
+            [self updateEditorState];
+            if (truncated) {
+                WQMShowMessage(self, WQML(@"EDITOR_TRUNCATED_TITLE", @"文件超过 2 MB"),
+                               WQML(@"EDITOR_TRUNCATED_BODY",
+                                    @"只显示开头 2 MB 内容，并已设为只读，不能保存，以免把原文件截断。"));
+            } else if (!text) {
                 WQMShowMessage(self, WQML(@"EDITOR_LOAD_FAILED", @"读不出这个文件"),
                                WQML(@"EDITOR_LOAD_FAILED_BODY",
                                     @"文件太大，或不是文本编码。"));
@@ -791,6 +1007,14 @@ static NSData *WQMInflate(NSData *data, NSUInteger expectedLength)
 
 - (void)saveTapped
 {
+    if (!_loaded || _truncated || !_writable || _loadFailed) {
+        WQMShowMessage(self, WQML(@"EDITOR_SAVE_FAILED", @"保存失败"),
+                       _truncated
+                           ? WQML(@"EDITOR_TRUNCATED_BODY",
+                                  @"只显示开头 2 MB 内容，并已设为只读，不能保存，以免把原文件截断。")
+                           : WQML(@"FILE_READ_ONLY", @"只读"));
+        return;
+    }
     [self.view endEditing:YES];
     NSData *data = [_textView.text dataUsingEncoding:_encoding ?: NSUTF8StringEncoding];
     NSString *path = _path;

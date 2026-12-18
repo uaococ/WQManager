@@ -57,25 +57,6 @@ NSString *WQMBackupTimestampText(NSDate *date)
     return [NSString stringWithFormat:@"%@ %@", day, time];
 }
 
-BOOL WQMBackupIsSafety(WQMBackupRecord *backup)
-{
-    return [backup.reason isEqualToString:@"恢复前自动安全备份"] ||
-           [backup.reason isEqualToString:@"Automatic safety backup before restore"] ||
-           [backup.scopeCode isEqualToString:@"safety"];
-}
-
-NSString *WQMBackupKindText(WQMBackupRecord *backup)
-{
-    if (WQMBackupIsSafety(backup)) return WQML(@"RESTORE_SAFETY_REASON", @"恢复前自动安全备份");
-    if (backup.scopeName.length) return backup.scopeName;
-    return WQML(@"BACKUP_REASON_USER", @"用户备份");
-}
-
-NSString *WQMBackupSizeText(WQMBackupRecord *backup)
-{
-    return backup.totalBytes ? WQMFormatBytes(backup.totalBytes) : WQML(@"BACKUP_SIZE_PENDING", @"大小待统计");
-}
-
 static UILabel *WQMBackupLabel(UIFont *font, UIColor *color)
 {
     UILabel *label = [UILabel new];
@@ -251,6 +232,19 @@ static BOOL WQMBackupLargeText(UITraitCollection *traits)
     [CATransaction commit];
 }
 
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView, _cardView, _body]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
+}
+
 @end
 
 #pragma mark - App card head
@@ -325,7 +319,20 @@ static BOOL WQMBackupLargeText(UITraitCollection *traits)
 
 - (void)pulseSize
 {
-    // No size pulse: numbers change at once (Tina 2026-12-15).
+    // No size pulse: numbers change at once (ucoooa 2026-12-15).
+}
+
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
 }
 
 @end
@@ -395,6 +402,19 @@ static BOOL WQMBackupLargeText(UITraitCollection *traits)
     self.accessibilityLabel = [NSString stringWithFormat:@"%@，%@", _nameLabel.text, reason ?: @""];
 }
 
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
+}
+
 @end
 
 #pragma mark - Heading and empty state
@@ -428,6 +448,19 @@ static BOOL WQMBackupLargeText(UITraitCollection *traits)
 {
     _label.text = text;
     self.accessibilityLabel = text;
+}
+
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
 }
 
 @end
@@ -477,6 +510,19 @@ static BOOL WQMBackupLargeText(UITraitCollection *traits)
     _title.text = title;
     _detail.text = detail;
     self.accessibilityLabel = [NSString stringWithFormat:@"%@，%@", title, detail];
+}
+
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
 }
 
 @end

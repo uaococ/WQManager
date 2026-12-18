@@ -42,9 +42,6 @@ typedef NS_ENUM(NSInteger, WQMBackupOrigin) {
 /// temporary file, is flushed and renamed in, and the previous version is kept.
 @interface WQMBackupRegistry : NSObject
 
-/// Both the current and the previous version were unreadable: every backup shows as
-/// unverified until something is registered again.
-@property (class, nonatomic, readonly) BOOL damaged;
 /// What is loaded may lack recent entries: the current version was unreadable and the
 /// previous one stood in (it predates the last write), or both were unreadable. A missing
 /// entry then proves nothing; a rollback goes by the manifest and its place (decision 27).

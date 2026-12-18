@@ -41,7 +41,6 @@ static const double WQMContainerGroupMeasureDeadlineSeconds = 20.0;
 @property (nonatomic, copy) NSArray<NSString *> *entitlementGroups;
 @property (nonatomic) BOOL truncatedGroups;
 @property (nonatomic) NSUInteger limitedSizeCount;
-@property (nonatomic, copy, nullable) NSString *failureText;
 @end
 
 @implementation WQMContainerOverviewResult
@@ -294,9 +293,6 @@ static const double WQMContainerGroupMeasureDeadlineSeconds = 20.0;
     // empty is what keeps every other container honestly "ownership unknown".
     builder.membershipRecords = @{};
     result.overview = [builder build];
-    if (result.sources == WQMContainerSourceNone) {
-        result.failureText = @"no-container-source";
-    }
     return result;
 }
 

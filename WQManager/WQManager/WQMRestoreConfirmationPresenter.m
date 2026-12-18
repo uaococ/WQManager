@@ -1,25 +1,14 @@
 #import "WQMRestoreConfirmationPresenter.h"
 
-#import <UIKit/UIKit.h>
-
 #import "WQMAppModel.h"
 #import "WQMAlertPresenter.h"
 #import "WQMBackupStore.h"
-#import "WQMLanguageManager.h"
 #import "WQMRestoreFlowViewController.h"
 
 @implementation WQMRestoreConfirmationPresenter
 {
-    __weak UINavigationController *_navigationController;
     void (^_completion)(BOOL restored);
     WQMAppModel *_pendingApp;
-}
-
-- (instancetype)initWithNavigationController:(UINavigationController *)navigationController
-{
-    self = [super init];
-    if (self) _navigationController = navigationController;
-    return self;
 }
 
 #pragma mark - 流程

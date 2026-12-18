@@ -126,9 +126,21 @@
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
 {
     WQMCardListCell *cell = [tableView dequeueReusableCellWithIdentifier:@"folder" forIndexPath:indexPath];
-    if (!_folders.count) {
+    if (_loading && !_folders.count) {
+        // Still reading: a loading row, not "没有可选的子目录" before the
+        // directory has been read. The empty words wait for the load.
+        [cell configureTitle:WQML(@"INSPECT_LOADING", @"正在读取…") subtitle:nil image:nil];
+        UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc]
+            initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        [spinner startAnimating];
+        [cell setTrailingView:spinner];
+        cell.accessibilityIdentifier = @"backup.selection.loading";
+    } else if (!_folders.count) {
         [cell configureTitle:WQML(@"BACKUP_NO_FOLDERS", @"没有可选的子目录") subtitle:nil image:nil];
+        [cell setTrailingView:nil];
+        cell.accessibilityIdentifier = nil;
     } else {
+        cell.accessibilityIdentifier = nil;
         NSString *path = _folders[indexPath.row];
         BOOL covered = [self isCovered:path];
         [cell configureTitle:path.lastPathComponent
@@ -149,7 +161,8 @@
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
 {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (!_folders.count || _loading) return;
+    if (!_folders.count || _loading ||
+        indexPath.row >= (NSInteger)_folders.count) return;
     WQMBackupSelectionViewController *child = [[WQMBackupSelectionViewController alloc] initWithApp:_app completion:_completion];
     child->_relative = _folders[indexPath.row]; child->_selected = _selected;
     [self.navigationController pushViewController:child animated:YES];

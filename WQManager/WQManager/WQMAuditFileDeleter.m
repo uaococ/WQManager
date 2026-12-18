@@ -1,4 +1,3 @@
-//
 //  WQMAuditFileDeleter.m
 //  WQManager
 //
@@ -18,9 +17,8 @@
 @implementation WQMAuditFileDeleter {
     NSDictionary<NSString *, WQMAppModel *> *_appsByBundle;
     __weak UIViewController *_presenter;
-    NSUInteger _deleteTotal;
-    NSUInteger _deleteRemoved;
-    NSMutableArray<NSNumber *> *_deleteOutcomes;
+    BOOL _deleteRemoved;
+    NSArray<NSNumber *> *_deleteOutcomes;
     NSMutableSet<NSString *> *_removedPaths;
     void (^_completion)(NSSet<NSString *> *);
 }
@@ -37,44 +35,25 @@
 }
 
 /// Straight into the recycle bin, no confirmation dialog, like the file
-/// browser. Files can span apps and folders, so they move group by group
-/// (one app, one folder per group), each group its own bin session.
-- (void)deleteFiles:(NSArray<WQMAuditFile *> *)files
-         completion:(void (^)(NSSet<NSString *> *))completion
+/// browser, in its own bin session.
+- (void)deleteFile:(WQMAuditFile *)file
+        completion:(void (^)(NSSet<NSString *> *))completion
 {
-    if (!files.count) { if (completion) completion([NSSet set]); return; }
+    if (!file) { if (completion) completion([NSSet set]); return; }
+    NSString *level = file.absolutePath.stringByDeletingLastPathComponent;
+    if (!level.length) return;
+    if ([WQMFileOperationMenu writeRefusedForPath:level]) {
+        [self presentMessage:WQML(@"LENS_DELETE", @"删除")
+                        body:WQML(@"BROWSER_WRITE_REFUSED", @"这个位置不允许写入。")];
+        return;
+    }
     _completion = [completion copy];
     _removedPaths = [NSMutableSet new];
-    NSMutableDictionary<NSString *, NSMutableDictionary *> *byKey = [NSMutableDictionary new];
-    NSMutableArray<NSMutableDictionary *> *groups = [NSMutableArray new];
-    for (WQMAuditFile *file in files) {
-        NSString *parent = file.absolutePath.stringByDeletingLastPathComponent;
-        if (!parent.length) continue;
-        if ([WQMFileOperationMenu writeRefusedForPath:parent]) {
-            [self presentMessage:WQML(@"LENS_DELETE", @"删除")
-                            body:WQML(@"BROWSER_WRITE_REFUSED", @"这个位置不允许写入。")];
-            return;
-        }
-        NSString *key = [NSString stringWithFormat:@"%@\n%@",
-                         file.containerPath ?: @"", parent];
-        NSMutableDictionary *group = byKey[key];
-        if (!group) {
-            group = [@{@"app": _appsByBundle[file.bundleIdentifier] ?: [NSNull null],
-                       @"file": file,
-                       @"level": parent,
-                       @"files": [NSMutableArray new]} mutableCopy];
-            byKey[key] = group;
-            [groups addObject:group];
-        }
-        [group[@"files"] addObject:file];
-    }
-    if (!groups.count) return;
-    _deleteTotal = files.count;
-    _deleteRemoved = 0;
-    _deleteOutcomes = [NSMutableArray new];
-    // No app-closed prompt: unknown run state counts as confirmed closed.
-    // An app seen running still stops the move in the mover itself.
-    [self moveDeleteGroups:groups index:0 appsConfirmedClosed:YES];
+    _deleteRemoved = NO;
+    _deleteOutcomes = @[];
+    // No app-closed prompt: unknown run state counts as closed in the mover;
+    // an app seen running still stops the move there.
+    [self moveFileToTrash:file level:level];
 }
 
 /// The container exactly as the scan recorded it. Nil when its identity was
@@ -91,104 +70,66 @@
                               runningBundleIdentifiers:@[app.bundleIdentifier]];
 }
 
-- (void)moveDeleteGroups:(NSArray<NSMutableDictionary *> *)groups
-                   index:(NSUInteger)index
-     appsConfirmedClosed:(BOOL)appsConfirmedClosed
+- (void)moveFileToTrash:(WQMAuditFile *)file level:(NSString *)level
 {
-    if (index >= groups.count) {
-        [self finishDelete];
-        return;
-    }
-    NSMutableDictionary *group = groups[index];
-    NSArray<WQMAuditFile *> *files = group[@"files"];
-    NSString *level = group[@"level"];
-    WQMAppModel *app = [group[@"app"] isKindOfClass:WQMAppModel.class] ? group[@"app"] : nil;
-    __weak typeof(self) weakSelf = self;
-    void (^next)(void) = ^{
-        [weakSelf moveDeleteGroups:groups index:index + 1
-               appsConfirmedClosed:appsConfirmedClosed];
-    };
-    WQMAuditFile *sample = group[@"file"];
-    WQMSafeTrashContainer *container = sample.groupIdentifier.length
-        ? [WQMSafeTrashContainer captureAtPath:sample.containerPath
-                                    identifier:sample.groupIdentifier
+    WQMAppModel *app = _appsByBundle[file.bundleIdentifier];
+    WQMSafeTrashContainer *container = file.groupIdentifier.length
+        ? [WQMSafeTrashContainer captureAtPath:file.containerPath
+                                    identifier:file.groupIdentifier
                     runningBundleIdentifiers:app ? @[app.bundleIdentifier] : @[]]
         : [self trashContainerForApp:app];
     if (!container) {
-        for (NSUInteger i = 0; i < files.count; i++) {
-            [_deleteOutcomes addObject:@(WQMSafeTrashOutcomeContainerChanged)];
-        }
-        next();
+        _deleteOutcomes = @[@(WQMSafeTrashOutcomeContainerChanged)];
+        [self finishDelete];
         return;
     }
-    NSMutableArray<NSString *> *names = [NSMutableArray new];
-    for (WQMAuditFile *file in files) [names addObject:file.relativePath.lastPathComponent];
     NSArray<WQMSafeTrashItem *> *items =
-        [WQMSafeTrashMover captureItemsNamed:names inLevel:level container:container];
-    for (NSUInteger i = 0; i < items.count; i++) items[i].bytes = files[i].bytes;
+        [WQMSafeTrashMover captureItemsNamed:@[file.relativePath.lastPathComponent]
+                                     inLevel:level container:container];
+    WQMSafeTrashItem *item = items.firstObject;
+    item.bytes = file.bytes;
 
     if (![WQMLongOperationBanner startOperationWithTitle:WQML(@"TRASH_MOVING", @"正在移入回收站…")
                                                   status:nil cancelHandler:nil]) {
-        for (NSUInteger i = 0; i < files.count; i++) {
-            [_deleteOutcomes addObject:@(WQMSafeTrashOutcomeItemChanged)];
-        }
-        next();
+        _deleteOutcomes = @[@(WQMSafeTrashOutcomeItemChanged)];
+        [self finishDelete];
         return;
     }
-    NSMutableArray<NSDictionary *> *planned = [NSMutableArray new];
-    for (WQMSafeTrashItem *item in items) {
-        if (item.captured) [planned addObject:[item manifestEntryForContainer:container]];
-    }
+    NSArray<NSDictionary *> *planned = item.captured
+        ? @[[item manifestEntryForContainer:container]] : @[];
     NSString *trash = planned.count
         ? [WQMTrashStore prepareSessionForLevel:level source:level items:planned] : nil;
     if (planned.count && !trash) {
         [WQMLongOperationBanner.shared hide];
         [self presentMessage:WQML(@"LENS_DELETE", @"删除")
                         body:WQML(@"TRASH_PREPARE_FAILED", @"无法保存还原信息，项目未移动。请检查可用空间。")];
-        for (NSUInteger i = 0; i < files.count; i++) {
-            [_deleteOutcomes addObject:@(WQMSafeTrashOutcomeItemChanged)];
-        }
-        next();
+        _deleteOutcomes = @[@(WQMSafeTrashOutcomeItemChanged)];
+        [self finishDelete];
         return;
     }
     WQMOperationRecord *record = [WQMOperationStore beginOperation:WQMOperationKindDeleteFiles
-                                                 bundleIdentifier:app.bundleIdentifier ?: sample.bundleIdentifier ?: @""];
+                                                 bundleIdentifier:app.bundleIdentifier ?: file.bundleIdentifier ?: @""];
     [WQMOperationStore updateRecord:record];
 
+    __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSMutableArray<NSNumber *> *outcomes = [NSMutableArray new];
-        if (trash) {
-            [outcomes addObjectsFromArray:[WQMSafeTrashMover moveItems:items
-                                                         fromContainer:container
-                                                           intoSession:trash
-                                                   appsConfirmedClosed:appsConfirmedClosed]];
-        } else {
-            for (NSUInteger i = 0; i < items.count; i++) {
-                [outcomes addObject:@(WQMSafeTrashOutcomeItemChanged)];
-            }
-        }
-        unsigned long long freed = 0;
-        NSUInteger removed = 0;
-        NSMutableSet<NSString *> *movedPaths = [NSMutableSet new];
-        for (NSUInteger i = 0; i < items.count && i < outcomes.count; i++) {
-            if (outcomes[i].integerValue != WQMSafeTrashOutcomeMoved) continue;
-            freed += items[i].bytes;
-            removed += 1;
-            [movedPaths addObject:files[i].absolutePath];
-        }
+        NSArray<NSNumber *> *outcomes = trash
+            ? [WQMSafeTrashMover moveItems:items fromContainer:container intoSession:trash]
+            : @[@(WQMSafeTrashOutcomeItemChanged)];
+        BOOL removed = outcomes.firstObject.integerValue == WQMSafeTrashOutcomeMoved;
         if (trash && !removed) [WQMTrashStore discardEmptySessionAtPath:trash];
         dispatch_async(dispatch_get_main_queue(), ^{
             [WQMLongOperationBanner.shared hide];
-            record.status = removed == items.count ? WQMOperationStatusSuccess
-                                                    : WQMOperationStatusFailure;
+            record.status = removed ? WQMOperationStatusSuccess
+                                    : WQMOperationStatusFailure;
             [WQMOperationStore updateRecord:record];
 
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
-            [self->_deleteOutcomes addObjectsFromArray:outcomes];
-            self->_deleteRemoved += removed;
-            [self->_removedPaths unionSet:movedPaths];
-            next();
+            self->_deleteOutcomes = outcomes;
+            self->_deleteRemoved = removed;
+            if (removed) [self->_removedPaths addObject:file.absolutePath];
+            [self finishDelete];
         });
     });
 }
@@ -196,25 +137,18 @@
 - (void)finishDelete
 {
     NSString *summary = [WQMSafeTrashMover failureSummaryForOutcomes:_deleteOutcomes];
-    if (_deleteRemoved && _deleteRemoved < _deleteTotal) {
-        [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
-        [self presentMessage:WQML(@"LENS_TRASH_RESULT_PARTIAL_TITLE", @"部分文件已移入回收站")
-                        body:summary ?: [NSString stringWithFormat:
-                              WQML(@"LENS_DELETE_FAILED", @"%lu 项未能删除"),
-                              (unsigned long)(_deleteTotal - _deleteRemoved)]];
-    } else if (_deleteRemoved) {
+    if (_deleteRemoved) {
         [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
         [WQMAlertPresenter showToast:WQML(@"LENS_TRASH_RESULT_TITLE", @"已移入回收站")];
-    } else if (_deleteTotal) {
+    } else {
         [self presentMessage:WQML(@"LENS_DELETE", @"删除")
                         body:summary ?: [NSString stringWithFormat:
                               WQML(@"LENS_DELETE_FAILED", @"%lu 项未能删除"),
-                              (unsigned long)_deleteTotal]];
+                              (unsigned long)1]];
     }
     NSSet<NSString *> *removed = [_removedPaths copy];
     void (^completion)(NSSet<NSString *> *) = _completion;
-    _deleteTotal = 0;
-    _deleteRemoved = 0;
+    _deleteRemoved = NO;
     _deleteOutcomes = nil;
     _removedPaths = nil;
     _completion = nil;
@@ -223,14 +157,7 @@
 
 - (void)presentMessage:(NSString *)title body:(NSString *)body
 {
-    UIViewController *presenter = _presenter;
-    if (!presenter) return;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
-                                                                  message:body
-                                                           preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:WQML(@"OK", @"确定")
-                                              style:UIAlertActionStyleDefault handler:nil]];
-    [presenter presentViewController:alert animated:YES completion:nil];
+    [WQMAlertPresenter presentMessageWithTitle:title body:body presenter:_presenter];
 }
 
 @end

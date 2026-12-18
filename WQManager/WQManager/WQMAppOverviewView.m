@@ -1,6 +1,5 @@
 #import "WQMAppOverviewView.h"
 
-#import <CoreText/CoreText.h>
 
 #import "WQMAppPanelSummary.h"
 #import "WQMLanguageManager.h"

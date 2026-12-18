@@ -20,6 +20,7 @@
 #import "WQMAlertPresenter.h"
 #import "WQMFilePreviewViewController.h"
 #import "WQMFileOperations.h"
+#import "WQMFileOperationMenu.h"
 #import "WQMFileAccessMark.h"
 #import "WQMFileExport.h"
 #import "WQMExtraTools.h"
@@ -81,6 +82,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 @property (nonatomic, strong) UIImageView *chevronView;
 - (void)configureTitle:(NSString *)title subtitle:(NSString *)subtitle
              directory:(BOOL)directory noAccess:(BOOL)noAccess readOnly:(BOOL)readOnly;
+- (UITargetedPreview *)targetedCardPreview;
 @end
 
 @implementation WQMLensCell
@@ -107,7 +109,8 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 
     _titleLabel = [UILabel new];
     _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    _titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    _titleLabel.font = WQMScaledFont(15, UIFontWeightMedium, UIFontTextStyleSubheadline, 26);
+    _titleLabel.adjustsFontForContentSizeCategory = YES;
     _titleLabel.textColor = WQMTheme.textPrimaryColor;
     // A long name wraps in full instead of truncating; the row grows with it.
     _titleLabel.numberOfLines = 0;
@@ -116,7 +119,10 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 
     _subtitleLabel = [UILabel new];
     _subtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    _subtitleLabel.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
+    _subtitleLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption2]
+        scaledFontForFont:[UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular]
+        maximumPointSize:20];
+    _subtitleLabel.adjustsFontForContentSizeCategory = YES;
     _subtitleLabel.textColor = WQMTheme.textSecondaryColor;
     _subtitleLabel.numberOfLines = 0;
     _subtitleLabel.lineBreakMode = NSLineBreakByCharWrapping;
@@ -173,6 +179,30 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     self.chevronView.hidden = !directory;
 }
 
+- (UITargetedPreview *)targetedCardPreview
+{
+    [self layoutIfNeeded];
+    UIPreviewParameters *parameters = [UIPreviewParameters new];
+    parameters.backgroundColor = UIColor.clearColor;
+    parameters.visiblePath = [UIBezierPath bezierPathWithRoundedRect:_card.frame
+                                                        cornerRadius:_card.layer.cornerRadius];
+    return [[UITargetedPreview alloc] initWithView:self parameters:parameters];
+}
+
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView, _card]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
+    self.accessibilityCustomActions = nil;
+}
+
 @end
 
 @implementation WQMSpaceLensViewController {
@@ -213,7 +243,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     dispatch_queue_t _scanQueue;
     NSMutableArray<NSString *> *_titles;
     NSMutableArray<NSString *> *_paths;
-    /// Leading breadcrumb levels hidden on the go-to-path page: the fixed
+    /// Leading breadcrumb levels hidden on a standalone-path page: the fixed
     /// container prefix nobody can open, so the crumbs start at the
     /// container UUID. The levels stay in _paths (copy path, jumping and
     /// the current folder are unchanged); only the display skips them.
@@ -335,7 +365,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         }
         // Inside a shared container the breadcrumb starts with the area
         // name (App共享容器 / 系统共享容器) instead of the full prefix,
-        // like an app's files start with the app name (Tina 2026-12-15).
+        // like an app's files start with the app name (ucoooa 2026-12-15).
         for (NSString *area in @[@"/private/var/mobile/Containers/Shared/AppGroup/",
                                  @"/var/mobile/Containers/Shared/AppGroup/"]) {
             if ([path hasPrefix:area]) _crumbRootLabel = WQML(@"APP_TOOL_SHARED_DATA", @"App共享容器");
@@ -471,7 +501,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         _pasteButton, _searchButton, _newFolderButton, _importButton]];
     stack.axis = UILayoutConstraintAxisHorizontal;
     stack.alignment = UIStackViewAlignmentCenter;
-    // Sort and bubble buttons are gone; the remaining buttons breathe.
+    // The remaining top-bar buttons breathe.
     stack.spacing = 12;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
 
@@ -739,7 +769,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     self.navigationItem.leftBarButtonItem = backItem;
 
     // One scrolling path row: segments on a single line, scrolled to the
-    // last one, copy fixed at the right (Tina 2026-12-15).
+    // last one, copy fixed at the right (ucoooa 2026-12-15).
     _pathBar = [WQMPathBarView new];
     _crumbLevels = [NSMutableArray new];
     __weak typeof(self) weakSelf = self;
@@ -1245,38 +1275,20 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 
 #pragma mark - Delete
 
-- (void)confirmDeletionOfChildren:(NSArray<NSDictionary<NSString *, id> *> *)children
+- (void)confirmDeletionOfChild:(NSDictionary<NSString *, id> *)child
 {
-    if (!children.count) return;
-    // Search rows can live in different folders below this one; the bin
-    // captures items per level, so group by each item's own parent.
-    NSMutableDictionary<NSString *, NSMutableArray<NSDictionary<NSString *, id> *> *> *byParent =
-        [NSMutableDictionary new];
-    NSMutableArray<NSString *> *parents = [NSMutableArray new];
-    for (NSDictionary<NSString *, id> *child in children) {
-        NSString *parent = [self pathForChild:child].stringByDeletingLastPathComponent;
-        if (!parent.length) continue;
-        if (!byParent[parent]) {
-            byParent[parent] = [NSMutableArray new];
-            [parents addObject:parent];
-        }
-        [byParent[parent] addObject:child];
-    }
-    if (!parents.count) return;
-    for (NSString *parent in parents) {
-        if ([self writeRefusedForPath:parent]) {
-            [self presentMessage:WQML(@"LENS_DELETE", @"删除")
-                            body:WQML(@"BROWSER_WRITE_REFUSED", @"这个位置不允许写入。")];
-            return;
-        }
+    NSString *level = [self pathForChild:child].stringByDeletingLastPathComponent;
+    if (!level.length) return;
+    if ([self writeRefusedForPath:level]) {
+        [self presentMessage:WQML(@"LENS_DELETE", @"删除")
+                        body:WQML(@"BROWSER_WRITE_REFUSED", @"这个位置不允许写入。")];
+        return;
     }
     // No confirmation dialogs: delete straight into the bin (restorable
     // there) and say so with the top toast when it lands.
-    NSMutableArray<NSArray<WQMSafeTrashItem *> *> *groups = [NSMutableArray new];
-    for (NSString *parent in parents) {
-        [groups addObject:[self captureChildrenForTrash:byParent[parent] level:parent]];
-    }
-    [self performDeleteGroups:groups levels:parents operation:NSUUID.UUID.UUIDString];
+    WQMSafeTrashItem *item = [self captureChildForTrash:child level:level];
+    if (!item) return;
+    [self moveToTrash:item level:level];
 }
 
 /// The container exactly as the scan recorded it. Nil when its identity was
@@ -1284,7 +1296,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 - (nullable WQMSafeTrashContainer *)trashContainer
 {
     if (!_app) {
-        // Arbitrary path from go-to-path or a shared container: the folder
+        // Arbitrary standalone path or a shared container: the folder
         // this page was opened at is the container, its identity captured
         // now like a shared container's.
         return [WQMSafeTrashContainer captureAtPath:_standaloneRootPath
@@ -1301,83 +1313,32 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
                               runningBundleIdentifiers:@[_app.bundleIdentifier]];
 }
 
-- (NSArray<WQMSafeTrashItem *> *)captureChildrenForTrash:(NSArray<NSDictionary<NSString *, id> *> *)children
-                                                   level:(NSString *)level
+- (nullable WQMSafeTrashItem *)captureChildForTrash:(NSDictionary<NSString *, id> *)child
+                                              level:(NSString *)level
 {
     WQMSafeTrashContainer *container = [self trashContainer];
-    if (!container || !level.length) return @[];
-    NSMutableArray<NSString *> *names = [NSMutableArray new];
-    NSMutableArray<NSNumber *> *bytes = [NSMutableArray new];
-    for (NSDictionary *child in children) {
-        NSString *name = child[WQChildNameKey];
-        if (!name.length) continue;
-        [names addObject:name];
-        [bytes addObject:child[WQChildBytesKey] ?: @0];
-    }
-    NSArray<WQMSafeTrashItem *> *items = [WQMSafeTrashMover captureItemsNamed:names inLevel:level container:container];
-    for (NSUInteger i = 0; i < items.count; i++) items[i].bytes = bytes[i].unsignedLongLongValue;
-    return items;
+    NSString *name = child[WQChildNameKey];
+    if (!container || !level.length || !name.length) return nil;
+    NSArray<WQMSafeTrashItem *> *items = [WQMSafeTrashMover captureItemsNamed:@[name] inLevel:level container:container];
+    WQMSafeTrashItem *item = items.firstObject;
+    item.bytes = [child[WQChildBytesKey] unsignedLongLongValue];
+    return item;
 }
 
-/// Each level's group moves in turn (the banner admits one operation at
-/// a time).
-- (void)performDeleteGroups:(NSArray<NSArray<WQMSafeTrashItem *> *> *)groups
-                     levels:(NSArray<NSString *> *)levels
-                  operation:(NSString *)operation
-{
-    NSUInteger total = 0;
-    for (NSArray<WQMSafeTrashItem *> *group in groups) total += group.count;
-    if (!total) return;
-    // No app-closed prompt: unknown run state counts as confirmed closed.
-    // An app seen running still stops the move in the mover itself.
-    [self moveGroupsToTrash:groups levels:levels index:0 operation:operation
-           appsConfirmedClosed:YES];
-}
-
-- (void)moveGroupsToTrash:(NSArray<NSArray<WQMSafeTrashItem *> *> *)groups
-                   levels:(NSArray<NSString *> *)levels
-                    index:(NSUInteger)index
-                operation:(NSString *)operation
-     appsConfirmedClosed:(BOOL)appsConfirmedClosed
-{
-    if (index >= groups.count) return;
-    __weak typeof(self) weakSelf = self;
-    [self moveToTrash:groups[index] level:levels[index] operation:operation
-        appsConfirmedClosed:appsConfirmedClosed
-                   lastGroup:index + 1 >= groups.count
-                  completion:^{
-        [weakSelf moveGroupsToTrash:groups levels:levels index:index + 1 operation:operation
-               appsConfirmedClosed:appsConfirmedClosed];
-    }];
-}
-
-- (void)moveToTrash:(NSArray<WQMSafeTrashItem *> *)items
-              level:(NSString *)level
-          operation:(NSString *)operation
-appsConfirmedClosed:(BOOL)appsConfirmedClosed
-          lastGroup:(BOOL)lastGroup
-         completion:(dispatch_block_t)completion
+- (void)moveToTrash:(WQMSafeTrashItem *)item level:(NSString *)level
 {
     WQMSafeTrashContainer *container = [self trashContainer];
     if (!container) {
         [self presentMessage:WQML(@"LENS_DELETE", @"删除")
                         body:[WQMSafeTrashMover failureSummaryForOutcomes:@[@(WQMSafeTrashOutcomeContainerChanged)]]];
-        if (completion) completion();
-        return;
-    }
-    if (!items.count) {
-        if (completion) completion();
         return;
     }
     if (![WQMLongOperationBanner startOperationWithTitle:WQML(@"TRASH_MOVING", @"正在移入回收站…")
                                                   status:nil cancelHandler:nil]) {
-        if (completion) completion();
         return;
     }
-    NSMutableArray<NSDictionary *> *planned = [NSMutableArray new];
-    for (WQMSafeTrashItem *item in items) {
-        if (item.captured) [planned addObject:[item manifestEntryForContainer:container]];
-    }
+    NSArray<NSDictionary *> *planned = item.captured
+        ? @[[item manifestEntryForContainer:container]] : @[];
     NSString *trash = nil;
     if (planned.count) {
         trash = [WQMTrashStore prepareSessionForLevel:level source:level items:planned];
@@ -1385,7 +1346,6 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
             [WQMLongOperationBanner.shared hide];
             [self presentMessage:WQML(@"LENS_DELETE", @"删除")
                             body:WQML(@"TRASH_PREPARE_FAILED", @"无法保存还原信息，项目未移动。请检查可用空间。")];
-            if (completion) completion();
             return;
         }
     }
@@ -1395,50 +1355,35 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
 
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSMutableArray<NSNumber *> *outcomes = [NSMutableArray new];
-        if (trash) {
-            [outcomes addObjectsFromArray:[WQMSafeTrashMover moveItems:items fromContainer:container intoSession:trash
-                                                    appsConfirmedClosed:appsConfirmedClosed]];
-        } else {
-            for (NSUInteger i = 0; i < items.count; i++) [outcomes addObject:@(WQMSafeTrashOutcomeItemChanged)];
-        }
-        unsigned long long freed = 0;
-        NSUInteger removed = 0;
-        NSMutableSet<NSString *> *names = [NSMutableSet new];
-        for (NSUInteger i = 0; i < items.count; i++) {
-            if (outcomes[i].integerValue != WQMSafeTrashOutcomeMoved) continue;
-            freed += items[i].bytes;
-            removed += 1;
-            [names addObject:items[i].displayName];
-        }
-        if (trash && !removed) [WQMTrashStore discardEmptySessionAtPath:trash];
+        NSArray<NSNumber *> *outcomes = trash
+            ? [WQMSafeTrashMover moveItems:@[item] fromContainer:container intoSession:trash]
+            : @[@(WQMSafeTrashOutcomeItemChanged)];
+        BOOL removed = outcomes.firstObject.integerValue == WQMSafeTrashOutcomeMoved;
         NSString *summary = [WQMSafeTrashMover failureSummaryForOutcomes:outcomes];
+        if (trash && !removed) [WQMTrashStore discardEmptySessionAtPath:trash];
         dispatch_async(dispatch_get_main_queue(), ^{
             [WQMLongOperationBanner.shared hide];
-            record.status = removed == items.count ? WQMOperationStatusSuccess : WQMOperationStatusFailure;
+            record.status = removed ? WQMOperationStatusSuccess : WQMOperationStatusFailure;
             [WQMOperationStore updateRecord:record];
 
             __strong typeof(weakSelf) self = weakSelf;
-            if (!self) {
-                if (completion) completion();
-                return;
-            }
+            if (!self) return;
             NSArray<NSDictionary<NSString *, id> *> *source = self->_cache[level] ?: @[];
             if ([[self currentPath] isEqualToString:level]) source = self->_children ?: source;
             NSMutableArray<NSDictionary<NSString *, id> *> *kept = [NSMutableArray new];
             for (NSDictionary<NSString *, id> *child in source) {
-                if (![names containsObject:child[WQChildNameKey] ?: @""]) [kept addObject:child];
+                if (!removed || ![item.displayName isEqualToString:child[WQChildNameKey] ?: @""]) [kept addObject:child];
             }
             if (level.length) self->_cache[level] = kept;
             if ([[self currentPath] isEqualToString:level]) self->_children = kept;
             // Deleted search rows leave the results at once; the walk is
             // not rerun for what is already known to be gone.
-            if (self->_searchResults.count && names.count) {
+            if (self->_searchResults.count && removed) {
                 NSMutableArray<NSDictionary<NSString *, id> *> *keptResults = [NSMutableArray new];
                 for (NSDictionary<NSString *, id> *child in self->_searchResults) {
                     NSString *parent = [self pathForChild:child].stringByDeletingLastPathComponent;
                     if ([parent isEqualToString:level] &&
-                        [names containsObject:child[WQChildNameKey] ?: @""]) continue;
+                        [item.displayName isEqualToString:child[WQChildNameKey] ?: @""]) continue;
                     [keptResults addObject:child];
                 }
                 self->_searchResults = keptResults;
@@ -1451,36 +1396,19 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
             }
             if (removed) {
                 [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
-                if (removed < items.count) {
-                    [self presentMessage:WQML(@"LENS_TRASH_RESULT_PARTIAL_TITLE", @"部分文件已移入回收站")
-                                    body:summary ?: [NSString stringWithFormat:
-                                          WQML(@"LENS_DELETE_FAILED", @"%lu 项未能删除"),
-                                          (unsigned long)(items.count - removed)]];
-                } else if (lastGroup) {
-                    [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
-                    [WQMAlertPresenter showToast:WQML(@"LENS_TRASH_RESULT_TITLE", @"已移入回收站")];
-                }
-                if (completion) completion();
+                [WQMAlertPresenter showToast:WQML(@"LENS_TRASH_RESULT_TITLE", @"已移入回收站")];
                 return;
             }
-            if (removed < items.count) {
-                [self presentMessage:WQML(@"LENS_DELETE", @"删除")
-                                body:summary ?: [NSString stringWithFormat:WQML(@"LENS_DELETE_FAILED", @"%lu 项未能删除"),
-                                                 (unsigned long)(items.count - removed)]];
-            }
-            if (completion) completion();
+            [self presentMessage:WQML(@"LENS_DELETE", @"删除")
+                            body:summary ?: [NSString stringWithFormat:WQML(@"LENS_DELETE_FAILED", @"%lu 项未能删除"),
+                                             (unsigned long)1]];
         });
     });
 }
 
 - (void)presentMessage:(NSString *)title body:(NSString *)body
 {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
-                                                                  message:body
-                                                           preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:WQML(@"OK", @"确定")
-                                              style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+    [WQMAlertPresenter presentMessageWithTitle:title body:body presenter:self];
 }
 
 #pragma mark - Long press
@@ -1540,7 +1468,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
                                              handler:^(__unused UIAction *action) {
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
-            [WQMFileExport exportPaths:@[path] from:self completion:nil];
+            [WQMFileExport exportPath:path from:self completion:nil];
         }]];
     }
     [actions addObject:[UIAction actionWithTitle:WQML(@"BROWSER_COPY", @"复制")
@@ -1607,7 +1535,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
                                      handler:^(__unused UIAction *action) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
-        [self confirmDeletionOfChildren:@[child]];
+        [self confirmDeletionOfChild:child];
     }];
     deleteAction.attributes = UIMenuElementAttributesDestructive;
     if (!_readOnly) [actions addObject:deleteAction];
@@ -1627,12 +1555,12 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
 
 #pragma mark - File operations (copy / cut / paste / rename / new folder)
 
-/// Same refusals as the shared-container browser: backup storage and
-/// protected system paths are never written through generic file operations.
+/// The shared refusals (backup storage and protected system paths are
+/// never written through generic file operations), kept in one place so
+/// this browser and the shared menu cannot drift apart.
 - (BOOL)writeRefusedForPath:(NSString *)path
 {
-    return !path.length || wq_is_backup_storage_path(path) ||
-        [WQMSafetyPolicy isProtectedSystemPath:path];
+    return [WQMFileOperationMenu writeRefusedForPath:path];
 }
 
 - (void)stagePaths:(NSArray<NSString *> *)paths move:(BOOL)move
@@ -1891,7 +1819,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
         completion(YES);
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
-        [self confirmDeletionOfChildren:@[child]];
+        [self confirmDeletionOfChild:child];
     }];
     delete.image = [UIImage systemImageNamed:@"trash"];
 
@@ -1907,7 +1835,7 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
             completion(YES);
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
-            [WQMFileExport exportPaths:@[path] from:self completion:nil];
+            [WQMFileExport exportPath:path from:self completion:nil];
         }];
         exportAction.image = [UIImage systemImageNamed:@"square.and.arrow.up"];
         [actions insertObject:exportAction atIndex:0];
@@ -1931,11 +1859,33 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
     NSDictionary<NSString *, id> *child = rows[(NSUInteger)indexPath.row];
     if (![child[WQChildNameKey] length]) return nil;
     __weak typeof(self) weakSelf = self;
-    return [UIContextMenuConfiguration configurationWithIdentifier:nil
+    return [UIContextMenuConfiguration configurationWithIdentifier:indexPath
                                                     previewProvider:nil
                                                      actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
         return [weakSelf menuForChild:child];
     }];
+}
+
+- (nullable UITargetedPreview *)tableView:(UITableView *)tableView
+    previewForHighlightingContextMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
+{
+    return [self cardPreviewForConfiguration:configuration inTableView:tableView];
+}
+
+- (nullable UITargetedPreview *)tableView:(UITableView *)tableView
+    previewForDismissingContextMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
+{
+    return [self cardPreviewForConfiguration:configuration inTableView:tableView];
+}
+
+- (nullable UITargetedPreview *)cardPreviewForConfiguration:(UIContextMenuConfiguration *)configuration
+                                               inTableView:(UITableView *)tableView
+{
+    id identifier = configuration.identifier;
+    NSIndexPath *indexPath = [identifier isKindOfClass:NSIndexPath.class] ? identifier : nil;
+    UITableViewCell *cell = indexPath ? [tableView cellForRowAtIndexPath:indexPath] : nil;
+    if (![cell isKindOfClass:WQMLensCell.class]) return nil;
+    return [(WQMLensCell *)cell targetedCardPreview];
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
@@ -1969,6 +1919,38 @@ appsConfirmedClosed:(BOOL)appsConfirmedClosed
         : [_readOnlyCache[[self currentPath]] containsObject:child[WQChildNameKey]];
     [cell configureTitle:child[WQChildNameKey] subtitle:subtitle
                directory:directory noAccess:noAccess readOnly:readOnly];
+    // The swipe actions, reachable without the swipe gesture. Copy-path
+    // stays available with no access, as in the long-press menu.
+    NSString *path = [self pathForChild:child];
+    __weak typeof(self) weakSelf = self;
+    NSMutableArray<UIAccessibilityCustomAction *> *customActions = [NSMutableArray new];
+    if (!_readOnly && !noAccess) {
+        [customActions addObject:[[UIAccessibilityCustomAction alloc]
+            initWithName:WQML(@"LENS_DELETE", @"删除")
+           actionHandler:^BOOL(__unused UIAccessibilityCustomAction *action) {
+                [weakSelf confirmDeletionOfChild:child];
+                return YES;
+            }]];
+    }
+    if (!directory && !noAccess) {
+        [customActions addObject:[[UIAccessibilityCustomAction alloc]
+            initWithName:WQML(@"LENS_EXPORT", @"导出")
+           actionHandler:^BOOL(__unused UIAccessibilityCustomAction *action) {
+                __strong typeof(weakSelf) self = weakSelf;
+                if (!self) return NO;
+                [WQMFileExport exportPath:path from:self completion:nil];
+                return YES;
+            }]];
+    }
+    [customActions addObject:[[UIAccessibilityCustomAction alloc]
+        initWithName:WQML(@"LENS_COPY_PATH", @"复制路径")
+       actionHandler:^BOOL(__unused UIAccessibilityCustomAction *action) {
+            UIPasteboard.generalPasteboard.string = path;
+            [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
+            [WQMAlertPresenter showToast:WQML(@"LENS_COPIED_PATH", @"已复制路径")];
+            return YES;
+        }]];
+    cell.accessibilityCustomActions = customActions;
     return cell;
 }
 

@@ -10,10 +10,6 @@ NS_ASSUME_NONNULL_BEGIN
 NSString *WQMBackupTimestampText(NSDate *_Nullable date);
 /// Only the clock time, for rows under a "今天" or "昨天" heading.
 NSString *WQMBackupClockText(NSDate *_Nullable date);
-/// The kind of backup in words: the safety backup taken before a restore, or the scope.
-NSString *WQMBackupKindText(WQMBackupRecord *backup);
-BOOL WQMBackupIsSafety(WQMBackupRecord *backup);
-NSString *WQMBackupSizeText(WQMBackupRecord *backup);
 
 /// Which edges of a grey card a row draws. A card spans several rows: the
 /// first draws the top corners, the last the bottom corners and the gap below.

@@ -2,7 +2,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// One path row for every path page (Tina 2026-12-15): the segments sit on
+/// One path row for every path page (ucoooa 2026-12-15): the segments sit on
 /// a single line that scrolls sideways, scrolled to the last segment by
 /// default; the copy button stays fixed at the right. The
 /// font size is the one the pages already used, a leading slash appears

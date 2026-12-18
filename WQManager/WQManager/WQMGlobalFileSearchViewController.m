@@ -159,6 +159,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 
         _nameLabel = [UILabel new];
         _nameLabel.font = WQMScaledFont(16, UIFontWeightSemibold, UIFontTextStyleBody, 40);
+        _nameLabel.adjustsFontForContentSizeCategory = YES;
         _nameLabel.textColor = UIColor.labelColor;
         // One line: a long name keeps its head and its extension, and the
         // middle is the ellipsis.
@@ -167,6 +168,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 
         _metaLabel = [UILabel new];
         _metaLabel.font = WQMScaledFont(11.5, UIFontWeightRegular, UIFontTextStyleCaption1, 20);
+        _metaLabel.adjustsFontForContentSizeCategory = YES;
         _metaLabel.textColor = UIColor.secondaryLabelColor;
         // One line: size, app, then the folder, cut at the end.
         _metaLabel.numberOfLines = 1;
@@ -254,6 +256,20 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     WQMMotionPress(_card, highlighted);
 }
 
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView, _card, _cardView]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
+    self.accessibilityCustomActions = nil;
+}
+
 @end
 
 /// Nothing to list while scanning, or nothing matched.
@@ -309,6 +325,19 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     _detail.text = detail;
     self.isAccessibilityElement = YES;
     self.accessibilityLabel = [NSString stringWithFormat:@"%@，%@", title, detail];
+}
+
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
 }
 
 @end
@@ -435,15 +464,15 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     self.tableView.tableHeaderView = _header;
 }
 
-- (void)deleteFiles:(NSArray<WQMAuditFile *> *)files
+- (void)deleteFile:(WQMAuditFile *)file
 {
-    if (!files.count) return;
+    if (!file) return;
     if (!_deleter) {
         _deleter = [[WQMAuditFileDeleter alloc] initWithAppsByBundle:_appsByBundle
                                                            presenter:self];
     }
     __weak typeof(self) weakSelf = self;
-    [_deleter deleteFiles:files completion:^(NSSet<NSString *> *removedPaths) {
+    [_deleter deleteFile:file completion:^(NSSet<NSString *> *removedPaths) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;
         if (removedPaths.count) {
@@ -825,28 +854,22 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
                     S_ISDIR(telegramStat.st_mode))
                     identifier = @"group.ph.telegra.Telegraph";
             }
-            // The owning app: first the shared-container mapping table (the
-            // same one the containers page uses, for groups named after a
-            // service or a family), then "group.<bundle id>", possibly with
-            // more after it. The longest matching bundle id wins, so a nested
-            // id is never taken for its parent.
-            NSString *mappedOwner = WQMContainerMappedOwner(identifier);
-            WQMAppModel *owner = mappedOwner ? appsByBundle[mappedOwner] : nil;
-            if (!owner) {
-                NSString *remainder = [identifier hasPrefix:@"group."]
-                    ? [identifier substringFromIndex:@"group.".length] : nil;
-                for (NSString *bundle in appsByBundle) {
-                    if (![remainder isEqualToString:bundle] &&
-                        ![remainder hasPrefix:[bundle stringByAppendingString:@"."]]) continue;
-                    if (!owner || bundle.length > owner.bundleIdentifier.length)
-                        owner = appsByBundle[bundle];
-                }
-            }
-            NSString *ownerBundle = owner.bundleIdentifier ?: mappedOwner;
+            // The owning app, by the one inference the containers page
+            // also uses (mapping table, then longest "group.<bundle id>"
+            // prefix), so both pages name the same owner.
+            NSString *ownerBundle = WQMContainerSuspectedOwner(identifier,
+                                                               appsByBundle.allKeys);
+            WQMAppModel *owner = ownerBundle ? appsByBundle[ownerBundle] : nil;
             NSString *ownerName = owner.displayName
-                ?: (mappedOwner ? (wq_display_name(mappedOwner) ?: mappedOwner) : nil);
-            // This build's own group is left out, like its own data container.
-            if ([ownerBundle isEqualToString:NSBundle.mainBundle.bundleIdentifier])
+                ?: (ownerBundle ? (wq_display_name(ownerBundle) ?: ownerBundle) : nil);
+            // This build's own group is left out, like its own data
+            // container. Its identifier (group.mumu.wqmanager, from the
+            // entitlement) names no bundle id, so inference alone leaves
+            // it ownerless and the bundle-id check below never fires:
+            // exclude it by identifier as well, or its files enter the
+            // results labelled unknown app.
+            if ([identifier isEqualToString:@"group.mumu.wqmanager"] ||
+                [ownerBundle isEqualToString:NSBundle.mainBundle.bundleIdentifier])
                 continue;
             NSMutableDictionary *item = [@{@"path": path} mutableCopy];
             if (identifier.length) item[@"identifier"] = identifier;
@@ -891,7 +914,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
                     if (catalog) {
                         files = [WQMFileAudit filesFromCatalog:catalog appName:app.displayName
                                              bundleIdentifier:app.bundleIdentifier
-                                                containerPath:app.containerPath includeCaches:NO];
+                                                containerPath:app.containerPath];
                     }
                 }
             } else {
@@ -907,7 +930,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
                     files = [WQMFileAudit filesFromCatalog:catalog
                                                    appName:item[@"ownerName"] ?: WQML(@"UNKNOWN_APP", @"未知 App")
                                           bundleIdentifier:item[@"ownerBundle"] ?: @""
-                                             containerPath:groupPath includeCaches:NO];
+                                             containerPath:groupPath];
                     for (WQMAuditFile *file in files) file.groupIdentifier = identifier;
                 }
             }
@@ -1013,7 +1036,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
         BOOL current = atomic_load(&self->_filterGeneration) == generation;
         if (current) {
             NSArray<WQMAuditFile *> *matched = [WQMFileAudit searchFiles:files query:query category:category
-                minimumBytes:minimumBytes sort:sortOrder limit:0];
+                minimumBytes:minimumBytes sort:sortOrder];
             for (WQMAuditFile *file in matched) bytes += file.bytes;
             visible = matched.count > WQMGlobalSearchDisplayLimit
                 ? [matched subarrayWithRange:NSMakeRange(0, WQMGlobalSearchDisplayLimit)] : matched;
@@ -1122,6 +1145,15 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     [cell configureWithFile:file query:_query
                    noAccess:[_noAccessPaths containsObject:file.absolutePath]
                    readOnly:[_readOnlyPaths containsObject:file.absolutePath]];
+    // The swipe delete, reachable without the swipe gesture.
+    __weak typeof(self) weakSelf = self;
+    cell.accessibilityCustomActions = [_noAccessPaths containsObject:file.absolutePath] ? nil
+        : @[[[UIAccessibilityCustomAction alloc]
+              initWithName:WQML(@"LENS_DELETE", @"删除")
+             actionHandler:^BOOL(__unused UIAccessibilityCustomAction *action) {
+                  [weakSelf deleteFile:file];
+                  return YES;
+              }]];
     return cell;
 }
 
@@ -1171,7 +1203,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
                                     __unused UIView *sourceView,
                                     void (^completion)(BOOL)) {
         completion(YES);
-        [weakSelf deleteFiles:@[file]];
+        [weakSelf deleteFile:file];
     }];
     delete.image = [UIImage systemImageNamed:@"trash"];
     UISwipeActionsConfiguration *config =
@@ -1213,7 +1245,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
                                                      image:[UIImage systemImageNamed:@"trash"]
                                                 identifier:nil
                                                    handler:^(__unused UIAction *action) {
-            [weakSelf deleteFiles:@[file]];
+            [weakSelf deleteFile:file];
         }];
         deleteAction.attributes = UIMenuElementAttributesDestructive;
         if ([self->_noAccessPaths containsObject:file.absolutePath]) {

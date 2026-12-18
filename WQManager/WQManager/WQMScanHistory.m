@@ -57,13 +57,6 @@ static NSArray<NSDictionary *> *gWQMSnapshots;
         return samples;
     }
 }
-+ (void)resetHistory
-{
-    @synchronized(self) {
-        gWQMSnapshots = nil;
-        [NSFileManager.defaultManager removeItemAtPath:self.storagePath error:NULL];
-    }
-}
 + (void)recordApps:(NSArray<WQMAppModel *> *)apps atDate:(NSDate *)date
 {
     // Reject dates that cannot round-trip through a property list. A wrapped

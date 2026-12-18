@@ -181,12 +181,26 @@ static NSAttributedString *WQMSystemGroupSizeText(NSString *formatted)
     return self;
 }
 
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView, _capsule]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
+}
+
 @end
 
 @interface WQMSystemGroupViewController ()
 @property (nonatomic, copy) NSString *rootPath;
 @property (nonatomic, copy) NSArray<NSDictionary<NSString *, id> *> *rows;
 @property (nonatomic) BOOL probing;
+@property (nonatomic) BOOL hasLoaded;
 @property (nonatomic) BOOL toastWhenDone;
 @end
 
@@ -219,8 +233,11 @@ static NSAttributedString *WQMSystemGroupSizeText(NSString *formatted)
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 76;
     self.tableView.contentInset = UIEdgeInsetsMake(0, 0, 24, 0);
+    // hasLoaded is still NO, so the header shows the loading state instead
+    // of flashing "0 个 / 0 B" before the first probe lands.
     self.tableView.tableHeaderView = [self buildPathHeader];
     [self.tableView registerClass:WQMSystemGroupCell.class forCellReuseIdentifier:@"system-area"];
+    [self.tableView registerClass:UITableViewCell.class forCellReuseIdentifier:@"system-status"];
     self.refreshControl = [UIRefreshControl new];
     [WQMTheme styleRefreshControl:self.refreshControl];
     [self.refreshControl addTarget:self action:@selector(probeManual)
@@ -254,16 +271,20 @@ static NSAttributedString *WQMSystemGroupSizeText(NSString *formatted)
     caption.font = WQMScaledFont(13, UIFontWeightRegular, UIFontTextStyleFootnote, 22);
     caption.textColor = UIColor.secondaryLabelColor;
     caption.numberOfLines = 0;
-    caption.text = [NSString stringWithFormat:
-        WQML(@"SYSTEM_GROUP_SUMMARY", @"系统共享容器 %lu 个"),
-        (unsigned long)self.rows.count];
+    caption.text = self.hasLoaded
+        ? [NSString stringWithFormat:
+              WQML(@"SYSTEM_GROUP_SUMMARY", @"系统共享容器 %lu 个"),
+              (unsigned long)self.rows.count]
+        : WQML(@"INSPECT_LOADING", @"正在读取…");
     unsigned long long total = 0;
     for (NSDictionary<NSString *, id> *entry in self.rows) {
         if ([entry[@"sizeKnown"] boolValue]) total += [entry[@"size"] unsignedLongLongValue];
     }
     UILabel *totalLabel = [UILabel new];
-    totalLabel.attributedText = WQMSystemGroupSizeText(WQMFormatBytes(total));
-    totalLabel.accessibilityLabel = WQMFormatBytes(total);
+    totalLabel.attributedText = WQMSystemGroupSizeText(
+        self.hasLoaded ? WQMFormatBytes(total) : @"—");
+    totalLabel.accessibilityLabel = self.hasLoaded ? WQMFormatBytes(total)
+        : WQML(@"INSPECT_LOADING", @"正在读取…");
     UIStackView *content = [[UIStackView alloc] initWithArrangedSubviews:@[caption, totalLabel]];
     content.axis = UILayoutConstraintAxisVertical;
     content.spacing = 2;
@@ -349,6 +370,7 @@ static NSAttributedString *WQMSystemGroupSizeText(NSString *formatted)
                 return [a[@"name"] compare:b[@"name"]];
             }];
             self.rows = rows;
+            self.hasLoaded = YES;
             self.tableView.tableHeaderView = [self buildPathHeader];
             [self.tableView reloadData];
             [self.refreshControl endRefreshing];
@@ -365,12 +387,45 @@ static NSAttributedString *WQMSystemGroupSizeText(NSString *formatted)
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
-    return (NSInteger)self.rows.count;
+    // One status row while the first probe runs (and if it finds nothing):
+    // the empty state is only shown once loading has finished.
+    return MAX((NSInteger)self.rows.count, 1);
+}
+
+- (UITableViewCell *)statusCellForTableView:(UITableView *)tableView
+                              indexPath:(NSIndexPath *)indexPath
+{
+    UITableViewCell *cell =
+        [tableView dequeueReusableCellWithIdentifier:@"system-status"
+                                        forIndexPath:indexPath];
+    cell.backgroundColor = UIColor.clearColor;
+    cell.backgroundConfiguration = [UIBackgroundConfiguration clearConfiguration];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    UIListContentConfiguration *content = [UIListContentConfiguration cellConfiguration];
+    content.text = self.hasLoaded
+        ? WQML(@"SYSTEM_GROUP_EMPTY", @"没有找到系统共享容器")
+        : WQML(@"INSPECT_LOADING", @"正在读取…");
+    content.textProperties.font =
+        WQMScaledFont(15, UIFontWeightMedium, UIFontTextStyleBody, 26);
+    content.textProperties.color = UIColor.secondaryLabelColor;
+    cell.contentConfiguration = content;
+    if (!self.hasLoaded) {
+        UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc]
+            initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        [spinner startAnimating];
+        cell.accessoryView = spinner;
+    } else {
+        cell.accessoryView = nil;
+    }
+    cell.accessibilityIdentifier = self.hasLoaded ? @"system-group.empty"
+                                                  : @"system-group.loading";
+    return cell;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView
          cellForRowAtIndexPath:(NSIndexPath *)indexPath
 {
+    if (!self.rows.count) return [self statusCellForTableView:tableView indexPath:indexPath];
     WQMSystemGroupCell *cell =
         [tableView dequeueReusableCellWithIdentifier:@"system-area" forIndexPath:indexPath];
     NSDictionary<NSString *, id> *row = self.rows[(NSUInteger)indexPath.row];
@@ -400,6 +455,7 @@ static NSAttributedString *WQMSystemGroupSizeText(NSString *formatted)
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath
 {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.row >= (NSInteger)self.rows.count) return;
     NSDictionary<NSString *, id> *row = self.rows[(NSUInteger)indexPath.row];
     WQMSpaceLensViewController *browser =
         [[WQMSpaceLensViewController alloc] initWithPath:row[@"path"]

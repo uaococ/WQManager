@@ -6,7 +6,6 @@
 #import "WQMContainersViewController.h"
 #import "WQMAlertPresenter.h"
 #import "WQMSpaceLensViewController.h"
-#import "WQAccessSafety.h"
 #import "WQMContainerOverview.h"
 #import "WQMContainerOverviewService.h"
 #import "WQMBackupListCells.h"
@@ -80,11 +79,13 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
     if (self) {
         _titleLabel = [UILabel new];
         _titleLabel.font = WQMScaledFont(18, UIFontWeightSemibold, UIFontTextStyleTitle3, 30);
+        _titleLabel.adjustsFontForContentSizeCategory = YES;
         _titleLabel.textColor = UIColor.labelColor;
         _titleLabel.numberOfLines = 0;
         _titleLabel.accessibilityTraits = UIAccessibilityTraitHeader;
         _countLabel = [UILabel new];
         _countLabel.font = WQMScaledFont(13, UIFontWeightRegular, UIFontTextStyleFootnote, 22);
+        _countLabel.adjustsFontForContentSizeCategory = YES;
         _countLabel.textColor = UIColor.secondaryLabelColor;
         [_countLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         UIView *spacer = [UIView new];
@@ -110,6 +111,7 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
 
         _noteLabel = [UILabel new];
         _noteLabel.font = WQMScaledFont(12.5, UIFontWeightRegular, UIFontTextStyleFootnote, 22);
+        _noteLabel.adjustsFontForContentSizeCategory = YES;
         _noteLabel.textColor = UIColor.secondaryLabelColor;
         _noteLabel.numberOfLines = 0;
         _noteLabel.hidden = YES;
@@ -144,7 +146,7 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
 - (void)setExpanded:(BOOL)expanded animated:(BOOL)animated
 {
     // No expand animation: the note appears and disappears at once, so
-    // it never overlaps the rows below (Tina 2026-12-15).
+    // it never overlaps the rows below (ucoooa 2026-12-15).
     (void)animated;
     _expanded = expanded;
     _infoButton.accessibilityValue = expanded ? WQML(@"HISTORY_EXPANDED", @"已展开") : WQML(@"HISTORY_COLLAPSED", @"已收起");
@@ -156,6 +158,19 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
 - (void)infoTapped
 {
     if (self.infoHandler) self.infoHandler(self.section);
+}
+
+/// The ⓘ is drawn as a 26pt disc; its touch target is 44pt square.
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
+{
+    if (!_infoButton.hidden && _infoButton.userInteractionEnabled) {
+        CGRect frame = [_infoButton convertRect:_infoButton.bounds toView:self];
+        CGRect target = CGRectInset(frame,
+                                    -MAX(0, (44 - CGRectGetWidth(frame)) / 2),
+                                    -MAX(0, (44 - CGRectGetHeight(frame)) / 2));
+        if (CGRectContainsPoint(target, point)) return _infoButton;
+    }
+    return [super hitTest:point withEvent:event];
 }
 
 @end
@@ -210,6 +225,7 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
         // middle so the head and the tail stay readable.
         _nameLabel = [UILabel new];
         _nameLabel.font = WQMScaledFont(16, UIFontWeightSemibold, UIFontTextStyleBody, 40);
+        _nameLabel.adjustsFontForContentSizeCategory = YES;
         _nameLabel.textColor = UIColor.labelColor;
         _nameLabel.numberOfLines = 1;
         _nameLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
@@ -217,6 +233,7 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
         _detailLabel.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleFootnote]
             scaledFontForFont:[UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular]
             maximumPointSize:22];
+        _detailLabel.adjustsFontForContentSizeCategory = YES;
         _detailLabel.textColor = UIColor.secondaryLabelColor;
         _detailLabel.numberOfLines = 1;
         _detailLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
@@ -237,6 +254,7 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
 
         _sizeLabel = [UILabel new];
         _sizeLabel.font = WQMMotionTabularFont(WQMScaledFont(13.5, UIFontWeightSemibold, UIFontTextStyleSubheadline, 24));
+        _sizeLabel.adjustsFontForContentSizeCategory = YES;
         _sizeLabel.textColor = UIColor.labelColor;
         _sizeLabel.textAlignment = NSTextAlignmentRight;
         _sizeLabel.numberOfLines = 2;
@@ -313,6 +331,29 @@ static NSAttributedString *WQMContainersSizeText(NSString *formatted, CGFloat sc
     WQMMotionPress(_capsule, highlighted);
 }
 
+- (UITargetedPreview *)targetedCardPreview
+{
+    [self layoutIfNeeded];
+    UIPreviewParameters *parameters = [UIPreviewParameters new];
+    parameters.backgroundColor = UIColor.clearColor;
+    parameters.visiblePath = [UIBezierPath bezierPathWithRoundedRect:_capsule.frame
+                                                        cornerRadius:_capsule.layer.cornerRadius];
+    return [[UITargetedPreview alloc] initWithView:self parameters:parameters];
+}
+
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView, _capsule]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
+}
+
 @end
 
 #pragma mark - Controller
@@ -368,7 +409,7 @@ static void WQMContainersSaveCache(WQMContainerOverview *overview,
 }
 
 /// App Group containers only, split name-inferred / unidentified, largest
-/// first in each group; unknown sizes last. Shared by the list and export.
+/// first in each group; unknown sizes last.
 static NSArray<NSArray<WQMContainerEntry *> *> *WQMContainersSections(WQMContainerOverview *overview)
 {
     NSMutableArray<WQMContainerEntry *> *inferred = [NSMutableArray array];
@@ -707,7 +748,7 @@ static NSString *WQMContainersEntrySizeText(WQMContainerEntry *entry)
         CGFloat mix = 0.14;
         return [UIColor colorWithRed:r + (orr - r) * mix green:g + (og - g) * mix blue:b + (ob - b) * mix alpha:1];
     }];
-    note.layer.cornerRadius = 20;
+    note.layer.cornerRadius = WQMTheme.mediumRadius;
     note.layer.cornerCurve = kCACornerCurveContinuous;
     note.accessibilityIdentifier = @"containers.note";
 
@@ -1004,13 +1045,35 @@ static NSString *WQMContainersEntrySizeText(WQMContainerEntry *entry)
     NSArray<WQMContainerEntry *> *rows = self.sections[(NSUInteger)indexPath.section];
     if (indexPath.row < 0 || (NSUInteger)indexPath.row >= rows.count) return nil;
     WQMContainerEntry *entry = rows[(NSUInteger)indexPath.row];
-    return [UIContextMenuConfiguration configurationWithIdentifier:nil
+    return [UIContextMenuConfiguration configurationWithIdentifier:indexPath
                                                     previewProvider:nil
                                                      actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
         return [self menuForEntry:entry];
     }];
 }
 
+
+- (nullable UITargetedPreview *)tableView:(UITableView *)tableView
+    previewForHighlightingContextMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
+{
+    return [self cardPreviewForConfiguration:configuration inTableView:tableView];
+}
+
+- (nullable UITargetedPreview *)tableView:(UITableView *)tableView
+    previewForDismissingContextMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
+{
+    return [self cardPreviewForConfiguration:configuration inTableView:tableView];
+}
+
+- (nullable UITargetedPreview *)cardPreviewForConfiguration:(UIContextMenuConfiguration *)configuration
+                                               inTableView:(UITableView *)tableView
+{
+    id identifier = configuration.identifier;
+    NSIndexPath *indexPath = [identifier isKindOfClass:NSIndexPath.class] ? identifier : nil;
+    UITableViewCell *cell = indexPath ? [tableView cellForRowAtIndexPath:indexPath] : nil;
+    if (![cell isKindOfClass:WQMContainerRowCell.class]) return nil;
+    return [(WQMContainerRowCell *)cell targetedCardPreview];
+}
 
 - (NSString *)sizeTextForEntry:(WQMContainerEntry *)entry
 {

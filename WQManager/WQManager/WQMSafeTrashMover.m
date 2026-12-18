@@ -108,27 +108,15 @@ static BOOL WQMSafeTrashNeedsGrant(NSString *path)
 
 @implementation WQMSafeTrashMover
 
-+ (WQMSafeTrashAppsState)containerAppsState:(WQMSafeTrashContainer *)container
+/// Whether any of the container's apps is seen running right now. An
+/// unknown run state counts as closed; only a running app stops a move.
++ (BOOL)containerHasRunningApp:(WQMSafeTrashContainer *)container
 {
-    return [self containerAppsState:container appsConfirmedClosed:NO];
-}
-
-+ (WQMSafeTrashAppsState)containerAppsState:(WQMSafeTrashContainer *)container
-                        appsConfirmedClosed:(BOOL)appsConfirmedClosed
-{
-    BOOL unknown = NO, listed = NO;
     for (NSString *bundleIdentifier in container.runningBundleIdentifiers) {
         if (!bundleIdentifier.length) continue;
-        listed = YES;
-        switch (wq_app_run_state(bundleIdentifier)) {
-            case WQAppRunStateRunning: return WQMSafeTrashAppsRunning;
-            case WQAppRunStateUnknown: unknown = YES; break;
-            case WQAppRunStateNotRunning: break;
-        }
+        if (wq_app_run_state(bundleIdentifier) == WQAppRunStateRunning) return YES;
     }
-    // Nobody on the list is not proof that nobody uses the container.
-    if (!listed) unknown = YES;
-    return unknown && !appsConfirmedClosed ? WQMSafeTrashAppsUnknown : WQMSafeTrashAppsClosed;
+    return NO;
 }
 
 /// Opens the container and proves it is still the one the user chose. Returns
@@ -191,17 +179,10 @@ static BOOL WQMSafeTrashNeedsGrant(NSString *path)
 + (WQMSafeTrashOutcome)moveItem:(WQMSafeTrashItem *)item
                   fromContainer:(WQMSafeTrashContainer *)container
                       toSession:(int)session
-            appsConfirmedClosed:(BOOL)appsConfirmedClosed
 {
     if (!item.captured) return WQMSafeTrashOutcomeItemChanged;
     // Checked per item: an app can be launched while a long batch is moving.
-    // Unknown counts as closed only when the caller confirms it; running
-    // always stops the move.
-    switch ([self containerAppsState:container appsConfirmedClosed:appsConfirmedClosed]) {
-        case WQMSafeTrashAppsRunning: return WQMSafeTrashOutcomeAppRunning;
-        case WQMSafeTrashAppsUnknown: return WQMSafeTrashOutcomeAppStateUnknown;
-        case WQMSafeTrashAppsClosed: break;
-    }
+    if ([self containerHasRunningApp:container]) return WQMSafeTrashOutcomeAppRunning;
 
     WQMSafeTrashOutcome outcome = WQMSafeTrashOutcomeMoved;
     int root = [self openContainer:container checkLabel:YES outcome:&outcome];
@@ -240,19 +221,11 @@ static BOOL WQMSafeTrashNeedsGrant(NSString *path)
                      fromContainer:(WQMSafeTrashContainer *)container
                        intoSession:(NSString *)sessionPath
 {
-    return [self moveItems:items fromContainer:container intoSession:sessionPath appsConfirmedClosed:NO];
-}
-
-+ (NSArray<NSNumber *> *)moveItems:(NSArray<WQMSafeTrashItem *> *)items
-                     fromContainer:(WQMSafeTrashContainer *)container
-                       intoSession:(NSString *)sessionPath
-               appsConfirmedClosed:(BOOL)appsConfirmedClosed
-{
     NSMutableArray<NSNumber *> *outcomes = [NSMutableArray arrayWithCapacity:items.count];
     int session = WQOpenDirectoryNoLinks(sessionPath);
     for (WQMSafeTrashItem *item in items) {
         WQMSafeTrashOutcome outcome = session >= 0
-            ? [self moveItem:item fromContainer:container toSession:session appsConfirmedClosed:appsConfirmedClosed]
+            ? [self moveItem:item fromContainer:container toSession:session]
             : WQMSafeTrashOutcomeFailed;
         [outcomes addObject:@(outcome)];
     }
@@ -276,11 +249,6 @@ static BOOL WQMSafeTrashNeedsGrant(NSString *path)
         [lines addObject:[NSString stringWithFormat:WQML(@"TRASH_OUTCOME_RUNNING",
             @"%lu 项未移动：相关 App 正在运行。请先在多任务界面完全关闭它，再重试。"),
             (unsigned long)counts[WQMSafeTrashOutcomeAppRunning]]];
-    }
-    if (counts[WQMSafeTrashOutcomeAppStateUnknown]) {
-        [lines addObject:[NSString stringWithFormat:WQML(@"TRASH_OUTCOME_UNKNOWN",
-            @"%lu 项未移动：无法确认相关 App 是否已关闭。"),
-            (unsigned long)counts[WQMSafeTrashOutcomeAppStateUnknown]]];
     }
     if (counts[WQMSafeTrashOutcomeContainerChanged]) {
         [lines addObject:[NSString stringWithFormat:WQML(@"TRASH_OUTCOME_CONTAINER",

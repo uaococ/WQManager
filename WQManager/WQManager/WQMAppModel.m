@@ -1,7 +1,6 @@
 #import "WQMBackupSelection.h"
 #import "WQMAppModel.h"
 #import "WQMLanguageManager.h"
-#import <sys/stat.h>
 #import <CoreFoundation/CoreFoundation.h>
 
 @interface WQMAppModel () {

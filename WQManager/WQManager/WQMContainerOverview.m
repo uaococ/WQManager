@@ -163,6 +163,23 @@ NSString *WQMContainerMappedOwner(NSString *identifier)
     return owners[identifier];
 }
 
+NSString *WQMContainerSuspectedOwner(NSString *identifier,
+                                     NSArray<NSString *> *knownBundleIdentifiers)
+{
+    NSString *mappedOwner = WQMContainerMappedOwner(identifier);
+    if (mappedOwner.length) return mappedOwner;
+    if (![identifier hasPrefix:@"group."]) return nil;
+    NSString *remainder = [identifier substringFromIndex:@"group.".length];
+    NSString *owner = nil;
+    for (NSString *bundle in knownBundleIdentifiers) {
+        if (!bundle.length) continue;
+        if (![remainder isEqualToString:bundle] &&
+            ![remainder hasPrefix:[bundle stringByAppendingString:@"."]]) continue;
+        if (!owner || bundle.length > owner.length) owner = bundle;
+    }
+    return owner;
+}
+
 #pragma mark - Observation
 
 @implementation WQMContainerObservation
@@ -241,6 +258,20 @@ NSString *WQMContainerMappedOwner(NSString *identifier)
 @property (nonatomic) NSUInteger unknownSizeCount;
 @end
 
+/// Snapshot dictionaries are untrusted plist data: only NSNumber may
+/// answer numeric questions, and enum fields outside their known range
+/// fall back to the zero case instead of inventing a state.
+static NSNumber *WQMOverviewNumber(id value)
+{
+    return [value isKindOfClass:NSNumber.class] ? value : nil;
+}
+
+static NSInteger WQMOverviewEnum(id value, NSInteger maximum)
+{
+    NSInteger raw = WQMOverviewNumber(value).integerValue;
+    return raw >= 0 && raw <= maximum ? raw : 0;
+}
+
 @implementation WQMContainerOverview
 
 - (instancetype)init
@@ -293,37 +324,51 @@ NSString *WQMContainerMappedOwner(NSString *identifier)
         NSString *path = raw[@"path"];
         if (![path isKindOfClass:NSString.class] || !path.length) continue;
         WQMContainerEntry *entry = [WQMContainerEntry new];
-        entry.kind = (WQMContainerKind)[raw[@"kind"] integerValue];
+        entry.kind = (WQMContainerKind)WQMOverviewEnum(raw[@"kind"],
+                                                       WQMContainerKindSharedGroup);
         entry.identifier = [raw[@"identifier"] isKindOfClass:NSString.class]
             ? raw[@"identifier"] : nil;
         entry.path = path;
         entry.canonicalPath = [raw[@"canonicalPath"] isKindOfClass:NSString.class]
             && [raw[@"canonicalPath"] length] ? raw[@"canonicalPath"] : path;
-        entry.sizeBytes = [raw[@"sizeBytes"] unsignedLongLongValue];
-        entry.sizeKnown = [raw[@"sizeKnown"] boolValue];
-        entry.readable = [raw[@"readable"] boolValue];
-        entry.probed = [raw[@"probed"] boolValue];
-        entry.ownership = (WQMContainerOwnership)[raw[@"ownership"] integerValue];
-        entry.evidence = (WQMContainerEvidence)[raw[@"evidence"] integerValue];
-        entry.owners = [raw[@"owners"] isKindOfClass:NSArray.class] ? raw[@"owners"] : @[];
-        entry.unknownReason =
-            (WQMContainerUnknownReason)[raw[@"unknownReason"] integerValue];
-        entry.identityConflict = [raw[@"identityConflict"] boolValue];
-        entry.duplicateIdentifier = [raw[@"duplicateIdentifier"] boolValue];
+        entry.sizeBytes = WQMOverviewNumber(raw[@"sizeBytes"]).unsignedLongLongValue;
+        entry.sizeKnown = WQMOverviewNumber(raw[@"sizeKnown"]).boolValue;
+        entry.readable = WQMOverviewNumber(raw[@"readable"]).boolValue;
+        entry.probed = WQMOverviewNumber(raw[@"probed"]).boolValue;
+        entry.ownership = (WQMContainerOwnership)WQMOverviewEnum(
+            raw[@"ownership"], WQMContainerOwnershipShared);
+        entry.evidence = (WQMContainerEvidence)WQMOverviewEnum(
+            raw[@"evidence"], WQMContainerEvidenceNameConvention);
+        NSMutableArray<NSString *> *owners = [NSMutableArray new];
+        if ([raw[@"owners"] isKindOfClass:NSArray.class]) {
+            for (id owner in raw[@"owners"]) {
+                if ([owner isKindOfClass:NSString.class] && [owner length]) {
+                    [owners addObject:owner];
+                }
+            }
+        }
+        entry.owners = owners;
+        entry.unknownReason = (WQMContainerUnknownReason)WQMOverviewEnum(
+            raw[@"unknownReason"], WQMContainerUnknownReasonIdentityConflict);
+        entry.identityConflict = WQMOverviewNumber(raw[@"identityConflict"]).boolValue;
+        entry.duplicateIdentifier = WQMOverviewNumber(raw[@"duplicateIdentifier"]).boolValue;
         entry.duplicateContainerCount =
-            [raw[@"duplicateContainerCount"] unsignedIntegerValue] ?: 1;
-        entry.pathCount = [raw[@"pathCount"] unsignedIntegerValue] ?: 1;
-        entry.ownBuild = [raw[@"ownBuild"] boolValue];
-        entry.observationCount = [raw[@"observationCount"] unsignedIntegerValue];
+            WQMOverviewNumber(raw[@"duplicateContainerCount"]).unsignedIntegerValue ?: 1;
+        entry.pathCount = WQMOverviewNumber(raw[@"pathCount"]).unsignedIntegerValue ?: 1;
+        entry.ownBuild = WQMOverviewNumber(raw[@"ownBuild"]).boolValue;
+        entry.observationCount =
+            WQMOverviewNumber(raw[@"observationCount"]).unsignedIntegerValue;
         [entries addObject:entry];
     }
     if (!entries.count) return nil;
     WQMContainerOverview *overview = [self new];
     overview.entries = entries;
     overview.invalidObservationCount =
-        [dictionary[@"invalidObservationCount"] unsignedIntegerValue];
-    overview.unreadableCount = [dictionary[@"unreadableCount"] unsignedIntegerValue];
-    overview.unknownSizeCount = [dictionary[@"unknownSizeCount"] unsignedIntegerValue];
+        WQMOverviewNumber(dictionary[@"invalidObservationCount"]).unsignedIntegerValue;
+    overview.unreadableCount =
+        WQMOverviewNumber(dictionary[@"unreadableCount"]).unsignedIntegerValue;
+    overview.unknownSizeCount =
+        WQMOverviewNumber(dictionary[@"unknownSizeCount"]).unsignedIntegerValue;
     return overview;
 }
 
@@ -335,31 +380,6 @@ NSString *WQMContainerMappedOwner(NSString *identifier)
         }]];
 }
 
-- (NSArray<WQMContainerEntry *> *)entriesOfKind:(WQMContainerKind)kind
-                                      ownership:(WQMContainerOwnership)ownership
-{
-    return [self.entries filteredArrayUsingPredicate:
-        [NSPredicate predicateWithBlock:^BOOL(WQMContainerEntry *entry, NSDictionary *bindings) {
-            return entry.kind == kind && entry.ownership == ownership;
-        }]];
-}
-
-- (NSArray<WQMContainerEntry *> *)entriesWithIdentityConflict
-{
-    return [self.entries filteredArrayUsingPredicate:
-        [NSPredicate predicateWithBlock:^BOOL(WQMContainerEntry *entry, NSDictionary *bindings) {
-            return entry.identityConflict;
-        }]];
-}
-
-- (NSArray<WQMContainerEntry *> *)entriesWithDuplicateIdentifier
-{
-    return [self.entries filteredArrayUsingPredicate:
-        [NSPredicate predicateWithBlock:^BOOL(WQMContainerEntry *entry, NSDictionary *bindings) {
-            return entry.duplicateIdentifier;
-        }]];
-}
-
 - (unsigned long long)knownBytesOfKind:(WQMContainerKind)kind
 {
     unsigned long long total = 0;
@@ -368,11 +388,6 @@ NSString *WQMContainerMappedOwner(NSString *identifier)
         total += entry.sizeBytes;
     }
     return total;
-}
-
-- (NSUInteger)countOfKind:(WQMContainerKind)kind ownership:(WQMContainerOwnership)ownership
-{
-    return [self entriesOfKind:kind ownership:ownership].count;
 }
 
 - (WQMContainerEntry *)entryForPath:(NSString *)path
@@ -550,18 +565,14 @@ NSString *WQMContainerMappedOwner(NSString *identifier)
                 entry.ownership = WQMContainerOwnershipVerified;
                 entry.ownBuild = YES;
             } else {
-                NSString *remainder = [identifier hasPrefix:@"group."]
-                    ? [identifier substringFromIndex:@"group.".length] : nil;
-                NSString *mappedOwner = WQMContainerMappedOwner(identifier);
-                if (mappedOwner.length) {
-                    entry.owners = @[mappedOwner];
-                    entry.evidence = WQMContainerEvidenceNameConvention;
-                    entry.ownership = WQMContainerOwnershipSuspected;
-                    entry.unknownReason = WQMContainerUnknownReasonNoMembershipSource;
-                } else if (remainder.length && self.applicationContainers[remainder]) {
-                    // The name agrees, but a name is not the system's statement
-                    // of membership. Record the hint, attribute nothing.
-                    entry.owners = @[remainder];
+                // The same inference global search makes (mapping table,
+                // then longest "group.<bundle id>" prefix): the name
+                // agrees, but a name is not the system's statement of
+                // membership. Record the hint, attribute nothing.
+                NSString *suspectedOwner = WQMContainerSuspectedOwner(
+                    identifier, self.applicationContainers.allKeys);
+                if (suspectedOwner.length) {
+                    entry.owners = @[suspectedOwner];
                     entry.evidence = WQMContainerEvidenceNameConvention;
                     entry.ownership = WQMContainerOwnershipSuspected;
                     entry.unknownReason = WQMContainerUnknownReasonNoMembershipSource;

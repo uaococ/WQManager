@@ -37,7 +37,7 @@
                                                name:WQMAppIconDidResolveNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(iconSourcesChanged:)
                                                name:WQMAppIconSourcesDidChangeNotification object:nil];
-    [self registerForTraitChanges:@[UITraitUserInterfaceStyle.class] withAction:@selector(updateBorderColor)];
+    [self registerForTraitChanges:@[UITraitUserInterfaceStyle.class] withAction:@selector(appearanceChanged)];
     self.isAccessibilityElement = NO;
     return self;
 }
@@ -74,6 +74,37 @@
 {
     _borderColor = borderColor;
     [self updateBorderColor];
+}
+
+/// Light/dark changed: the border and skeleton colours are re-taken, and a
+/// letter tile (whose colours are baked into its bitmap) is shown again so
+/// it is re-rendered for the new appearance. A real icon is left alone.
+- (void)appearanceChanged
+{
+    [self updateBorderColor];
+    [self updateSkeletonColors];
+    if (!_bundleIdentifier.length) {
+        if (_displayName.length) {
+            [self showBundleIdentifier:nil displayName:_displayName];
+        }
+        return;
+    }
+    if ([WQMAppIconService iconStateForBundleIdentifier:_bundleIdentifier] ==
+        WQMAppIconStateReady) return;
+    [self showBundleIdentifier:_bundleIdentifier displayName:_displayName];
+}
+
+/// Coming back into a window (returning to the tab or page) asks again for
+/// an icon that is not ready. Cancelling pending requests when a page
+/// leaves used to strand the visible skeleton/letter tile for good: the
+/// request was gone and nothing ever re-asked.
+- (void)didMoveToWindow
+{
+    [super didMoveToWindow];
+    if (!self.window || !_bundleIdentifier.length) return;
+    if ([WQMAppIconService iconStateForBundleIdentifier:_bundleIdentifier] ==
+        WQMAppIconStateReady) return;
+    [self showBundleIdentifier:_bundleIdentifier displayName:_displayName];
 }
 
 - (void)updateBorderColor
@@ -140,6 +171,15 @@
     NSString *bundleIdentifier = notification.userInfo[WQMAppIconBundleIdentifierKey];
     if (!_bundleIdentifier.length || ![bundleIdentifier isEqualToString:_bundleIdentifier]) return;
     UIImage *image = [WQMAppIconService iconForBundleIdentifier:_bundleIdentifier displayName:_displayName];
+    // Still loading (a transient failure whose retry interval has now
+    // passed, woken by the service): ask again without disturbing what is
+    // showing. The service ignores the ask while a lookup is running or
+    // the retry is not due.
+    if ([WQMAppIconService iconStateForBundleIdentifier:_bundleIdentifier] ==
+        WQMAppIconStateLoading) {
+        [WQMAppIconService requestIconForBundleIdentifier:_bundleIdentifier
+                                              displayName:_displayName];
+    }
     if (image == _imageView.image) return;
     BOOL fromSkeleton = _skeleton && !_skeleton.hidden;
     _imageView.image = image;

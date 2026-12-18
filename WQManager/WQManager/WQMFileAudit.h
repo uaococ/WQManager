@@ -32,7 +32,6 @@ typedef NS_ENUM(NSInteger, WQMFileSortOrder) {
 @property (nonatomic, copy) NSString *relativePath;
 @property (nonatomic) unsigned long long bytes;
 @property (nonatomic, strong) NSDate *modifiedAt;
-@property (nonatomic, strong) WQMFileEntry *entry;
 
 @property (nonatomic, readonly) NSString *absolutePath;
 @property (nonatomic, readonly) WQMFileCategory category;
@@ -46,8 +45,7 @@ typedef NS_ENUM(NSInteger, WQMFileSortOrder) {
 + (NSArray<WQMAuditFile *> *)filesFromCatalog:(WQMFileCatalog *)catalog
                                      appName:(NSString *)appName
                             bundleIdentifier:(NSString *)bundleIdentifier
-                               containerPath:(NSString *)containerPath
-                                includeCaches:(BOOL)includeCaches;
+                               containerPath:(NSString *)containerPath;
 
 
 
@@ -56,15 +54,14 @@ typedef NS_ENUM(NSInteger, WQMFileSortOrder) {
 /// so "photo documents" matches "Documents/photo.jpg".
 + (BOOL)file:(WQMAuditFile *)file matchesQuery:(nullable NSString *)query;
 
-/// Filters, sorts and caps a flat list for the global file search. `limit` of 0
-/// returns every match. `WQMFileCategoryAll` and a zero `minimumBytes` disable
-/// the corresponding filter.
+/// Filters and sorts a flat list for the global file search, returning every
+/// match. `WQMFileCategoryAll` and a zero `minimumBytes` disable the
+/// corresponding filter.
 + (NSArray<WQMAuditFile *> *)searchFiles:(NSArray<WQMAuditFile *> *)files
                                    query:(nullable NSString *)query
                                 category:(WQMFileCategory)category
                             minimumBytes:(unsigned long long)minimumBytes
-                                    sort:(WQMFileSortOrder)sort
-                                   limit:(NSUInteger)limit;
+                                    sort:(WQMFileSortOrder)sort;
 
 @end
 

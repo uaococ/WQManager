@@ -121,14 +121,6 @@ static BOOL gWQMRegistryUnsaved;
     return gWQMRegistry;
 }
 
-+ (BOOL)damaged
-{
-    @synchronized (self) {
-        [self entries];
-        return gWQMRegistryDamaged;
-    }
-}
-
 + (BOOL)incomplete
 {
     @synchronized (self) {
@@ -154,6 +146,11 @@ static BOOL gWQMRegistryUnsaved;
 
 + (BOOL)write
 {
+    // A registry that existed but could not be read (current and
+    // previous) is never overwritten with the partial in-memory view:
+    // that would turn one unreadable file into every registration lost.
+    // Fail closed; the damaged file stays for recovery.
+    if (gWQMRegistryDamaged) return NO;
     NSMutableDictionary *rows = [NSMutableDictionary new];
     for (NSString *key in gWQMRegistry) rows[key] = gWQMRegistry[key].dictionary;
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:@{@"Version": @1, @"Entries": rows}
@@ -199,8 +196,27 @@ static BOOL gWQMRegistryUnsaved;
     @synchronized (self) {
         NSString *key = [entry.relativePath hasPrefix:@"/"] ? [self keyForPath:entry.relativePath] : entry.relativePath;
         entry.relativePath = key;
+        WQMBackupRegistryEntry *previous = self.entries[key];
+        // Callers sometimes mutate the registered entry in place before
+        // re-registering it; snapshot it so a failed save can put the
+        // old values back, not just the old object.
+        NSDictionary *previousRow = previous == entry ? previous.dictionary : nil;
         self.entries[key] = entry;
-        return [self save];
+        if ([self save]) return YES;
+        // Memory must not claim what disk does not have: a later save
+        // would otherwise persist a change that was reported failed,
+        // and origin checks would trust an unsaved registration.
+        if (previousRow) {
+            WQMBackupRegistryEntry *restored =
+                [WQMBackupRegistryEntry entryWithKey:key dictionary:previousRow];
+            if (restored) self.entries[key] = restored;
+            else [self.entries removeObjectForKey:key];
+        } else if (previous) {
+            self.entries[key] = previous;
+        } else {
+            [self.entries removeObjectForKey:key];
+        }
+        return NO;
     }
 }
 
@@ -208,9 +224,10 @@ static BOOL gWQMRegistryUnsaved;
 {
     @synchronized (self) {
         NSString *key = [self keyForPath:path];
-        if (!self.entries[key]) return;
+        WQMBackupRegistryEntry *previous = self.entries[key];
+        if (!previous) return;
         [self.entries removeObjectForKey:key];
-        [self save];
+        if (![self save]) self.entries[key] = previous;
     }
 }
 

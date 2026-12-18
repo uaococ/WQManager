@@ -19,8 +19,6 @@ typedef NS_ENUM(NSInteger, WQMAppAction) {
 @property (nonatomic, copy, nullable) void (^actionHandler)(WQMAppAction action);
 /// Runs as the panel starts to close itself, with the transition to animate beside.
 @property (nonatomic, copy, nullable) void (^willDismissHandler)(id<UIViewControllerTransitionCoordinator> _Nullable coordinator);
-/// Bytes gained since the last comparable scan; 0 hides the growth capsule.
-@property (nonatomic) long long growth;
 /// Shows "系统" rather than "第三方" in the header.
 @property (nonatomic) BOOL systemApp;
 /// 「当前情况」概览被点按后要跳去哪一屏。面板自己先关闭，再回调。

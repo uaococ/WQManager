@@ -290,6 +290,7 @@ static BOOL wq_is_data_container_path(NSString *path)
 // Diagnostics: how many container paths the store holds, and which record
 // sizes and offsets refer to them. Only sizes and offsets are logged (no
 // names), so a Log from a release with a new layout shows where it moved.
+#if WQM_PERF_ENABLED
 static int wq_u32_cmp(const void *a, const void *b)
 {
     uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
@@ -348,6 +349,8 @@ static void wq_ls_log_summary(const uint8_t *b, size_t n, NSString *layout, NSUI
     }
     wq_log(@"names: layout hint (record size@container offset): %@", [parts componentsJoinedByString:@", "]);
 }
+
+#endif
 
 static BOOL wq_parse_ls_store(NSData *data, NSDictionary **displayOut,
                               NSDictionary **bundleNameOut, NSDictionary **containersOut,
@@ -471,7 +474,9 @@ static BOOL wq_parse_ls_store(NSData *data, NSDictionary **displayOut,
         anyPlugins += layoutPlugins[l].length / (2 * sizeof(uint32_t));
     }
     if (!anyRecords) {
+#if WQM_PERF_ENABLED
         wq_ls_log_summary(b, n, @"none", 0, anyPlugins, 0, 0);
+#endif
         wq_log(@"names: LaunchServices store contains no bundle records");
         return NO;
     }
@@ -618,8 +623,12 @@ static BOOL wq_parse_ls_store(NSData *data, NSDictionary **displayOut,
         if (name) [samples addObject:[NSString stringWithFormat:@"%@ = %@", bid, name]];
     }
     if (samples.count) wq_log(@"names: sample: %@", [samples componentsJoinedByString:@", "]);
+#if WQM_PERF_ENABLED
+    // Diagnostics only (its vote scan is the most expensive part of a
+    // parse); a normal build must not pay for it under the names lock.
     wq_ls_log_summary(b, n, @(kWQLSLayouts[chosen].label), layoutRecs[chosen].length / (5 * sizeof(uint32_t)),
                       layoutPlugins[chosen].length / (2 * sizeof(uint32_t)), display.count, containers.count);
+#endif
     // A count, and at most eight raw values that could not be decoded, to find the
     // codes still unknown. Those values still give away the letters of a short
     // name that the rules do cover; nothing else about the app is logged.

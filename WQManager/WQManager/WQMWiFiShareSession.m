@@ -1,7 +1,6 @@
 #import "WQMWiFiShareSession.h"
 #import "WQMLanguageManager.h"
 #import <Network/Network.h>
-#import <TargetConditionals.h>
 #import <arpa/inet.h>
 #import <errno.h>
 #import <fcntl.h>

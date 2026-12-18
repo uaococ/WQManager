@@ -545,10 +545,4 @@ static inline NSString * _Nullable WQAppsSupportTreeContentSignaturePaced(
     return WQAppsSupportTreeContentSignatureCancellable(path, exists, consumeBytes, nil, errorOut);
 }
 
-static inline NSString * _Nullable WQAppsSupportTreeContentSignature(NSString *path, BOOL * _Nullable exists,
-                                                                   NSString * _Nullable * _Nullable errorOut)
-{
-    return WQAppsSupportTreeContentSignaturePaced(path, exists, nil, errorOut);
-}
-
 NS_ASSUME_NONNULL_END

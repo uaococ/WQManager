@@ -27,19 +27,8 @@ typedef NS_ENUM(NSInteger, WQMSafeTrashOutcome) {
     WQMSafeTrashOutcomeItemChanged,
     /// The bin is on another volume; nothing is copied instead.
     WQMSafeTrashOutcomeCrossDevice,
-    /// Whether the container's apps are running could not be determined; nothing moves on a guess.
-    WQMSafeTrashOutcomeAppStateUnknown,
     /// Keep last: the summary counts outcomes up to this one.
     WQMSafeTrashOutcomeFailed,
-};
-
-/// What is known about the apps that use a container.
-typedef NS_ENUM(NSInteger, WQMSafeTrashAppsState) {
-    /// Every one of them could be checked and none is running.
-    WQMSafeTrashAppsClosed = 0,
-    WQMSafeTrashAppsRunning,
-    /// None was seen running, but at least one could not be checked.
-    WQMSafeTrashAppsUnknown,
 };
 
 /// The container items leave, as it was when the user chose it.
@@ -99,27 +88,10 @@ typedef NS_ENUM(NSInteger, WQMSafeTrashAppsState) {
 
 /// Moves each item into `sessionPath` under its stored name and returns one
 /// WQMSafeTrashOutcome per item, in order. Blocking: call it off the main thread.
+/// An app seen running stops every move; an unknown run state counts as closed.
 + (NSArray<NSNumber *> *)moveItems:(NSArray<WQMSafeTrashItem *> *)items
                      fromContainer:(WQMSafeTrashContainer *)container
                        intoSession:(NSString *)sessionPath;
-/// `appsConfirmedClosed`: unknown run state counts as closed. It stands in
-/// for an answer the system would not give; an app seen running still stops
-/// every move.
-+ (NSArray<NSNumber *> *)moveItems:(NSArray<WQMSafeTrashItem *> *)items
-                     fromContainer:(WQMSafeTrashContainer *)container
-                       intoSession:(NSString *)sessionPath
-               appsConfirmedClosed:(BOOL)appsConfirmedClosed;
-
-/// Whether the container's apps are closed, running, or could not be checked,
-/// right now. Items move only when they are known to be closed. A container
-/// whose apps are not known at all (a shared group nobody claims) reads as
-/// could-not-check: no app on the list is not the same as no app using it.
-+ (WQMSafeTrashAppsState)containerAppsState:(WQMSafeTrashContainer *)container;
-/// As above, with unknown counting as closed where the system could not
-/// tell. Running still reads as running.
-+ (WQMSafeTrashAppsState)containerAppsState:(WQMSafeTrashContainer *)container
-                        appsConfirmedClosed:(BOOL)appsConfirmedClosed;
-
 /// One localized line per kind of failure, with its count. Nil when all moved.
 + (nullable NSString *)failureSummaryForOutcomes:(NSArray<NSNumber *> *)outcomes;
 

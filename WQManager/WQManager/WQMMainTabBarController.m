@@ -1,5 +1,4 @@
 #import "WQMMainTabBarController.h"
-#import "WQMAppModel.h"
 #import "WQMAppsViewController.h"
 #import "WQMBackupsViewController.h"
 #import "WQMCleanerViewController.h"

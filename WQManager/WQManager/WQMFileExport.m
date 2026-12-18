@@ -15,11 +15,11 @@
 // operation, and this keeps the picker delegate alive until it answers.
 static WQMFileExport *WQMActiveFileExport;
 
-+ (void)exportPaths:(NSArray<NSString *> *)paths
-               from:(UIViewController *)presenter
-         completion:(void (^)(BOOL exported, NSUInteger count))completion
++ (void)exportPath:(NSString *)path
+              from:(UIViewController *)presenter
+        completion:(void (^)(BOOL exported, NSUInteger count))completion
 {
-    if (!paths.count || !presenter) {
+    if (!path.length || !presenter) {
         if (completion) completion(NO, 0);
         return;
     }
@@ -38,25 +38,14 @@ static WQMFileExport *WQMActiveFileExport;
                           [@"WQMFileExport-" stringByAppendingString:NSUUID.UUID.UUIDString]];
         NSFileManager *fm = NSFileManager.defaultManager;
         NSMutableArray<NSURL *> *urls = [NSMutableArray new];
-        if ([fm createDirectoryAtPath:root withIntermediateDirectories:YES
+        NSString *name = path.lastPathComponent;
+        if (name.length &&
+            [fm createDirectoryAtPath:root withIntermediateDirectories:YES
                            attributes:nil error:NULL]) {
-            NSMutableSet<NSString *> *usedNames = [NSMutableSet new];
-            for (NSString *path in paths) {
-                NSString *name = path.lastPathComponent;
-                if (!name.length) continue;
-                NSString *unique = name;
-                for (NSUInteger suffix = 2; [usedNames containsObject:unique]; suffix++) {
-                    unique = [NSString stringWithFormat:@"%@ %lu%@",
-                              name.stringByDeletingPathExtension, (unsigned long)suffix,
-                              name.pathExtension.length
-                                  ? [@"." stringByAppendingString:name.pathExtension] : @""];
-                }
-                [usedNames addObject:unique];
-                NSString *target = [root stringByAppendingPathComponent:unique];
-                NSString *error = nil;
-                if (wq_copy_entry(path, target, &error)) {
-                    [urls addObject:[NSURL fileURLWithPath:target]];
-                }
+            NSString *target = [root stringByAppendingPathComponent:name];
+            NSString *error = nil;
+            if (wq_copy_entry(path, target, &error)) {
+                [urls addObject:[NSURL fileURLWithPath:target]];
             }
         }
         dispatch_async(dispatch_get_main_queue(), ^{

@@ -75,14 +75,6 @@ typedef NS_ENUM(NSInteger, WQMDetailAppState) {
     item.compactAppearance = appearance;
     item.scrollEdgeAppearance = appearance;
     __weak typeof(self) weakSelf = self;
-    UIAction *copy = [UIAction actionWithTitle:WQML(@"COPY_PATH", @"复制路径") image:[UIImage systemImageNamed:@"doc.on.doc"]
-                                    identifier:nil handler:^(__unused UIAction *action) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        UIPasteboard.generalPasteboard.string = self->_backup.path;
-        [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
-        [WQMAlertPresenter showToast:WQML(@"LENS_COPIED_PATH", @"已复制路径")];
-    }];
     // Copy the whole backup directory into the shared pasteboard, read from
     // the current record when the menu opens. No cut or rename: the backup
     // store owns this directory.
@@ -97,8 +89,10 @@ typedef NS_ENUM(NSInteger, WQMDetailAppState) {
                                                presenter:self
                                                  refresh:nil]);
     }];
+    // The shared menu ends with copy-path, where this page's own copy of
+    // that action used to sit.
     UIBarButtonItem *more = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis"]
-                                                              menu:[UIMenu menuWithChildren:@[copyBackup, copy]]];
+                                                              menu:[UIMenu menuWithChildren:@[copyBackup]]];
     more.accessibilityLabel = WQML(@"BACKUP_DETAIL_MORE", @"更多");
     more.accessibilityIdentifier = @"backup.detail.more";
     item.rightBarButtonItem = more;
@@ -137,11 +131,6 @@ typedef NS_ENUM(NSInteger, WQMDetailAppState) {
     [self rebuild];
     [self reload];
     [self locateApp];
-}
-
-- (void)viewDidAppear:(BOOL)animated
-{
-    [super viewDidAppear:animated];
 }
 
 - (void)viewDidLayoutSubviews

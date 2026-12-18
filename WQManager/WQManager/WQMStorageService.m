@@ -150,14 +150,27 @@ BOOL WQMStorageReasonIsSafetyBackup(NSString *reason)
 
     unsigned long long freed = 0;
     NSString *root = [self backupRoot];
-    NSArray<NSString *> *bundleNames = [fm contentsOfDirectoryAtPath:root error:nil] ?: @[];
+    NSError *rootError = nil;
+    NSArray<NSString *> *bundleNames = [fm contentsOfDirectoryAtPath:root error:&rootError];
+    if (!bundleNames) {
+        // A missing root is simply empty; any other failure means the
+        // contents are unknown, so nothing under it may be judged or deleted.
+        if (rootError.code != NSFileReadNoSuchFileError && !firstError) firstError = rootError;
+        bundleNames = @[];
+    }
     for (NSString *bundleName in bundleNames) {
         if ([bundleName hasPrefix:@"."] || [@[@"_encrypted", @"_keys"] containsObject:bundleName]) continue;  // not bundles
         NSString *bundlePath = [root stringByAppendingPathComponent:bundleName];
         BOOL isDirectory = NO;
         if (![fm fileExistsAtPath:bundlePath isDirectory:&isDirectory] || !isDirectory) continue;
 
-        NSArray<NSString *> *children = [fm contentsOfDirectoryAtPath:bundlePath error:nil] ?: @[];
+        NSError *childrenError = nil;
+        NSArray<NSString *> *children = [fm contentsOfDirectoryAtPath:bundlePath error:&childrenError];
+        if (!children) {
+            // Unreadable is not empty: leave this bundle entirely alone.
+            if (!firstError) firstError = childrenError;
+            continue;
+        }
         for (NSString *child in children) {
             NSString *path = [bundlePath stringByAppendingPathComponent:child];
             if ([protected containsObject:path.stringByStandardizingPath]) continue;
@@ -170,9 +183,15 @@ BOOL WQMStorageReasonIsSafetyBackup(NSString *reason)
             if (!remove) continue;
             removePath(path);
         }
-        if (options != 0 &&
-            [fm contentsOfDirectoryAtPath:bundlePath error:nil].count == 0) {
-            [fm removeItemAtPath:bundlePath error:nil];
+        if (options != 0) {
+            NSError *remainingError = nil;
+            NSArray<NSString *> *remaining =
+                [fm contentsOfDirectoryAtPath:bundlePath error:&remainingError];
+            // Only a listing that succeeded and is empty proves the folder
+            // is empty; a failed listing must never trigger the delete.
+            if (remaining && remaining.count == 0) {
+                [fm removeItemAtPath:bundlePath error:nil];
+            }
         }
     }
 

@@ -30,7 +30,6 @@ static NSString *WQMTrashAppName(NSString *bundleIdentifier)
     return bundleIdentifier;
 }
 
-#import <sys/stat.h>
 #import <unistd.h>
 
 static NSString *WQMTrashBytes(unsigned long long bytes)
@@ -502,8 +501,7 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
     UIAlertController *alert = [UIAlertController
         alertControllerWithTitle:WQML(@"LENS_TRASH_LEGACY_TITLE", @"无法核对原位置")
                          message:[NSString stringWithFormat:WQML(@"LENS_TRASH_LEGACY_MESSAGE",
-                                  @"这条记录没有保存原容器的身份信息，WQManager 无法确认原位置仍属于同一个 App。仍要还原到「%@」吗？"
-                                  @"仍要还原到「%@」吗？"),
+                                  @"这条记录没有保存原容器的身份信息，WQManager 无法确认原位置仍属于同一个 App。仍要还原到「%@」吗？"),
                                   item.originalPath ?: @""]
                   preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:WQML(@"CANCEL", @"取消")

@@ -1,7 +1,6 @@
 #import "WQMAppScanner.h"
 #import "WQMScanConcurrency.h"
 #import "WQMPerf.h"
-#import "WQMScanHistory.h"
 #import "WQMAppModel.h"
 #import "WQMLanguageManager.h"
 #import "WQAccess.h"

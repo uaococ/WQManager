@@ -9,6 +9,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong) NSDate *capturedAt;
 @property (nonatomic) unsigned long long containerDevice;
 @property (nonatomic) unsigned long long containerInode;
+/// Sum of the catalogued files' logical sizes at capture time (not
+/// allocated blocks, and not a live measurement when read back).
 @property (nonatomic) unsigned long long totalBytes;
 @property (nonatomic) NSUInteger fileCount;
 @property (nonatomic) NSUInteger directoryCount;
@@ -41,7 +43,5 @@ NS_ASSUME_NONNULL_BEGIN
 @interface WQMDirectorySnapshotStore : NSObject
 + (BOOL)saveSnapshot:(WQMDirectorySnapshot *)snapshot;
 + (NSArray<WQMDirectorySnapshot *> *)snapshotsForBundleIdentifier:(NSString *)bundleIdentifier;
-+ (nullable WQMDirectorySnapshot *)latestForBundleIdentifier:(NSString *)bundleIdentifier;
-+ (void)removeSnapshotsForBundleIdentifier:(NSString *)bundleIdentifier;
 @end
 NS_ASSUME_NONNULL_END

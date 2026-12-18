@@ -4,7 +4,6 @@
 #import "WQMMigrationArchive.h"
 #import "WQMLanguageManager.h"
 #import "WQAppsSupport.h"
-#import <TargetConditionals.h>
 #import <arpa/inet.h>
 
 static BOOL WQMMigrationLocalHost(NSString *host)

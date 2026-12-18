@@ -310,8 +310,15 @@ static BOOL WQMRestoreApply(NSString *container, NSArray<NSString *> *requestedP
             return NO;
         }
         if (current.st_mode) (void)wq_grant(target);
+        // What the backup deliberately left out (a quick backup's
+        // Library/Caches) is not part of the restore: the current copy
+        // stays where it is instead of being purged with the rest of the
+        // part. Only when the backup actually has this part; a part the
+        // backup does not have is still cleared completely.
+        NSSet<NSString *> *excludedNames = [source.parts containsObject:part]
+            ? WQMRestoreExcludedNames(source.excludedPaths, part) : nil;
         unsigned long long freed = 0;
-        if (!wq_purge_contents(target, &freed)) {
+        if (!wq_purge_contents_excluding(target, excludedNames, &freed)) {
             if (reason) *reason = [NSString stringWithFormat:
                                    WQML(@"RESTORE_ERROR_PURGE_TARGET",
                                         @"无法清空目标 %@（errno %d）"), part, errno];
@@ -320,8 +327,11 @@ static BOOL WQMRestoreApply(NSString *container, NSArray<NSString *> *requestedP
 
         if ([source.parts containsObject:part]) {
             NSString *sourcePart = [source.path stringByAppendingPathComponent:part];
-            if (!wq_copy_contents_paced(sourcePart, target,
-                                        nil, reason)) {
+            // Excluding again on the copy side, so a backup that somehow
+            // contains the excluded name cannot overwrite the preserved
+            // current copy.
+            if (!wq_copy_contents_paced_excluding(sourcePart, target,
+                                                  excludedNames, nil, reason)) {
                 if (reason && !*reason) *reason = [NSString stringWithFormat:
                                                    WQML(@"RESTORE_ERROR_COPY_TARGET",
                                                         @"复制 %@ 到目标失败"), part];
@@ -554,7 +564,6 @@ static void WQMRestoreFinishCommittedJournals(void (^report)(NSString *))
 @interface WQMRestoreService ()
 @property (nonatomic, readwrite) WQMRestoreOutcome outcome;
 @property (nonatomic, readwrite, copy, nullable) NSString *reason;
-@property (nonatomic, readwrite, strong, nullable) WQMBackupRecord *keptSafety;
 @property (nonatomic, readwrite, copy, nullable) NSString *safetyNote;
 @end
 
@@ -893,7 +902,6 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
                     NSString *note = nil;
                     WQMBackupRecord *kept = WQMRestoreCloseJournal(journal, journalPath, safety, restoreID, report, &note);
                     [self reportStage:WQMRestoreStageCheck fraction:1];
-                    self.keptSafety = kept;
                     self.safetyNote = note;
                     wq_log(@"restore %@: OK from %@; safety %@", app.bundleIdentifier, backup.path, kept.path);
                     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -920,7 +928,6 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
                     WQMBackupRecord *kept = WQMRestoreCloseJournal(journal, journalPath, safety, restoreID, report, &note);
                     self.outcome = WQMRestoreOutcomeRolledBack;
                     self.reason = applyError ?: WQML(@"UNKNOWN_ERROR", @"未知错误");
-                    self.keptSafety = kept;
                     self.safetyNote = note;
                     operation.status = WQMOperationStatusRolledBack;
                     wq_log(@"restore %@: FAILED (%@), rolled back from %@", app.bundleIdentifier,
@@ -1003,16 +1010,6 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
         if (created) details[@"SafetyCreated"] = created;
         if (safety) details[@"SafetyBytes"] = @(safety.totalBytes);
         return details;
-    }
-    return nil;
-}
-
-+ (nullable NSString *)activeRecoveryBundleIdentifier
-{
-    for (NSDictionary *journal in WQMRestoreJournals()) {
-        if (![journal[@"State"] isEqualToString:@"Active"]) continue;
-        NSString *bundleID = journal[@"BundleID"];
-        return [bundleID isKindOfClass:NSString.class] && bundleID.length ? bundleID : nil;
     }
     return nil;
 }

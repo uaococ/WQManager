@@ -7,15 +7,12 @@ NS_ASSUME_NONNULL_BEGIN
 @interface WQMFileEntry : NSObject
 @property (nonatomic, copy) NSString *relativePath;
 @property (nonatomic) unsigned long long bytes;
-@property (nonatomic, strong) NSDate *modifiedAt;
-@property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *identity;
-/// The content's SHA-256 when already known: exact comparisons use it instead
-/// of reading the file.
-@property (nonatomic, copy, nullable) NSData *contentDigest;
+@property (nonatomic, strong, readonly) NSDate *modifiedAt;
+@property (nonatomic, copy, readonly) NSDictionary<NSString *, NSNumber *> *identity;
 @end
 @interface WQMFileCatalog : NSObject
 @property (nonatomic, copy) NSString *root;
-/// scanRoot returns size-descending order (path breaks ties); searches preserve it.
+/// scanRoot returns size-descending order (path breaks ties).
 @property (nonatomic, copy) NSArray<WQMFileEntry *> *files;
 @property (nonatomic) BOOL complete;
 @property (nonatomic) NSUInteger skippedEntries;
@@ -24,8 +21,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) NSString *incompleteReason;
 /// Metadata only, bounded to 50,000 files / 100,000 entries / 64 levels.
 + (instancetype)scanRoot:(NSString *)root cancellation:(WQMFileCatalogCancellation *)cancellation;
-- (NSArray<WQMFileEntry *> *)filesMatching:(NSString *)query extension:(NSString *)extension
-                            minimumBytes:(unsigned long long)minimumBytes limit:(NSUInteger)limit;
 /// Returns nil if cancelled, unreadable, changed during reading, or incomplete.
 /// Added/removed/changed only; exact mode hashes equal-sized file contents.
 + (nullable NSArray<NSDictionary *> *)compareOlder:(WQMFileCatalog *)older

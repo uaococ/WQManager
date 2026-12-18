@@ -8,7 +8,6 @@
 //
 
 #import <Foundation/Foundation.h>
-#import <UIKit/UIKit.h>
 
 @class WQMAppModel;
 
@@ -21,7 +20,6 @@ NS_ASSUME_NONNULL_BEGIN
 /// 最近 7 天变化；nil 表示历史样本不够，无法对比。
 @property (nonatomic, copy, nullable) NSNumber *sevenDayChange;
 @property (nonatomic) NSUInteger backupCount;
-@property (nonatomic, strong, nullable) NSDate *latestBackupAt;
 /// nil 表示还没量出来（读取中或无法读取）。
 @property (nonatomic, copy, nullable) NSNumber *cacheBytes;
 @property (nonatomic) BOOL cacheLimited;

@@ -22,7 +22,6 @@
 
 - (NSUInteger)count { return _order.count; }
 - (BOOL)holds:(NSString *)key { return _handles[key] != nil; }
-- (NSUInteger)borrowsForKey:(NSString *)key { return _borrows[key].unsignedIntegerValue; }
 
 - (BOOL)touch:(NSString *)key
 {

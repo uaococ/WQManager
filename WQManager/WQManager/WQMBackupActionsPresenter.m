@@ -131,8 +131,7 @@ NSDictionary<NSString *, NSArray *> *WQMBackupVerificationStates(NSArray<WQMBack
 - (void)beginRestoreForBackup:(WQMBackupRecord *)backup app:(WQMAppModel *)app
 {
     // The same two confirmations as a restore started from the Apps tab.
-    _restorePresenter = [[WQMRestoreConfirmationPresenter alloc]
-        initWithNavigationController:_host.navigationController];
+    _restorePresenter = [WQMRestoreConfirmationPresenter new];
     __weak typeof(self) weakSelf = self;
     [_restorePresenter beginForBackup:backup app:app completion:^(BOOL restored) {
         __strong typeof(weakSelf) self = weakSelf;

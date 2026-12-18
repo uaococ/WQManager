@@ -7,7 +7,6 @@
 //  way so a row is never marked in one place and plain in another.
 //
 
-#import <UIKit/UIKit.h>
 #import <errno.h>
 #import <unistd.h>
 #import "WQMLanguageManager.h"

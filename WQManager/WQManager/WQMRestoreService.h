@@ -41,8 +41,6 @@ typedef NS_ENUM(NSInteger, WQMRestoreOutcome) {
 @property (nonatomic, readonly) WQMRestoreOutcome outcome;
 /// One plain sentence on why it did not restore (nil when it did).
 @property (nonatomic, readonly, copy, nullable) NSString *reason;
-/// The kept safety backup (in the library) after a restore or a rollback.
-@property (nonatomic, readonly, strong, nullable) WQMBackupRecord *keptSafety;
 /// Why the safety backup is not in the backup list yet, when it is not.
 @property (nonatomic, readonly, copy, nullable) NSString *safetyNote;
 
@@ -70,9 +68,6 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
 + (BOOL)hasCompletedRestoresToFinishAtLaunch;
 + (nullable NSString *)activeRecoverySummary;
 + (NSArray<NSString *> *)pendingRecoveryBackupPaths;
-/// Bundle id of the app an interrupted restore was writing to. Nil when no
-/// restore is waiting to be repaired.
-+ (nullable NSString *)activeRecoveryBundleIdentifier;
 /// What a repair would do, for its confirmation: DisplayName, BundleID, Parts
 /// (array), and when known SafetyCreated (date) and SafetyBytes (number). Nil when no
 /// restore is waiting to be repaired.

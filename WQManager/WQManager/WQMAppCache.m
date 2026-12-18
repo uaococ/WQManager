@@ -17,6 +17,13 @@ static NSString *WQMAppCachePath(void)
     return [root stringByAppendingPathComponent:@"AppIndex.plist"];
 }
 
+/// Cache plist values are untrusted: only NSNumber may answer numeric
+/// questions, anything else is treated as absent instead of crashing.
+static NSNumber *WQMAppCacheNumber(id value)
+{
+    return [value isKindOfClass:NSNumber.class] ? value : nil;
+}
+
 @implementation WQMAppCacheSnapshot
 @end
 
@@ -48,12 +55,12 @@ static NSString *WQMAppCachePath(void)
         WQMAppModel *app = [[WQMAppModel alloc] initWithBundleIdentifier:bundleID
                                                             displayName:name
                                                           containerPath:container
-                                                               dataSize:[entry[@"DataSize"] unsignedLongLongValue]];
-        app.accessAvailable = [entry[@"AccessAvailable"] boolValue];
-        app.identityKnown = [entry[@"IdentityKnown"] boolValue];
-        app.sizeKnown = [entry[@"SizeKnown"] boolValue];
-        app.containerDevice = (dev_t)[entry[@"ContainerDevice"] unsignedLongLongValue];
-        app.containerInode = (ino_t)[entry[@"ContainerInode"] unsignedLongLongValue];
+                                                               dataSize:WQMAppCacheNumber(entry[@"DataSize"]).unsignedLongLongValue];
+        app.accessAvailable = WQMAppCacheNumber(entry[@"AccessAvailable"]).boolValue;
+        app.identityKnown = WQMAppCacheNumber(entry[@"IdentityKnown"]).boolValue;
+        app.sizeKnown = WQMAppCacheNumber(entry[@"SizeKnown"]).boolValue;
+        app.containerDevice = (dev_t)WQMAppCacheNumber(entry[@"ContainerDevice"]).unsignedLongLongValue;
+        app.containerInode = (ino_t)WQMAppCacheNumber(entry[@"ContainerInode"]).unsignedLongLongValue;
         [apps addObject:app];
     }
 
@@ -61,7 +68,7 @@ static NSString *WQMAppCachePath(void)
     snapshot.apps = apps;
     snapshot.updatedAt = root[@"UpdatedAt"];
     snapshot.status = [root[@"Status"] isKindOfClass:NSString.class] ? root[@"Status"] : @"";
-    snapshot.limitedCount = [root[@"LimitedCount"] unsignedIntegerValue];
+    snapshot.limitedCount = WQMAppCacheNumber(root[@"LimitedCount"]).unsignedIntegerValue;
     return snapshot;
 }
 

@@ -15,6 +15,7 @@
 #import "WQAccess.h"
 #import <UIKit/UIKit.h>
 #import "WQMBackupStorage.h"
+#import "WQMSafetyPolicy.h"
 #import "WQMFileCopy.h"
 #import "WQGrantTable.h"
 #import "WQBulkListing.h"
@@ -27,7 +28,6 @@
 #import <fcntl.h>
 #import <string.h>
 #import <stdatomic.h>
-#import <sys/clonefile.h>
 #import <sys/stat.h>
 #import <sys/mount.h>
 #import <sys/xattr.h>
@@ -318,6 +318,12 @@ static void wq_release_handle(int64_t handle)
     if (release && handle >= 0) release(handle);
 }
 static NSRecursiveLock *gGrantLock;
+// Serialises only the worse_query round trip itself (which swaps the app
+// group's Caches folder under an flock, so queries cannot overlap anyway).
+// The grant table lock above is held only for table operations, so touching
+// an existing grant, borrowing, releasing and dropping no longer wait
+// behind another path's slow query.
+static NSLock *gQueryLock;
 
 static NSString *wq_norm(NSString *path)
 {
@@ -350,6 +356,7 @@ BOOL wq_grant_with_diagnostics(NSString *path, NSInteger *failureCode, int *syst
         gGrantTable = [[WQGrantTable alloc] initWithLimit:kMaxGrants
                                            releaseHandler:^(int64_t handle) { wq_release_handle(handle); }];
         gGrantLock = [NSRecursiveLock new];
+        gQueryLock = [NSLock new];
     });
     NSString *key = wq_norm(path);
     // An imported blobswap token already covers this path: hotd0g first,
@@ -363,14 +370,23 @@ BOOL wq_grant_with_diagnostics(NSString *path, NSInteger *failureCode, int *syst
         [gGrantLock unlock];
         return YES;
     }
-    [gGrantTable makeRoom];
+    [gGrantLock unlock];
     struct stat st;
     if (lstat(key.fileSystemRepresentation, &st) != 0) {
         if (failureCode) *failureCode = -11;
         if (systemError) *systemError = errno;
-        [gGrantLock unlock];
         return NO;  // worse_query needs an existing target
     }
+    [gQueryLock lock];
+    [gGrantLock lock];
+    if ([gGrantTable touch:key]) {
+        // Granted by another thread while this one waited for the query.
+        [gGrantLock unlock];
+        [gQueryLock unlock];
+        return YES;
+    }
+    [gGrantTable makeRoom];
+    [gGrantLock unlock];
     // iOS 26 needs the alternative query flags; try the likely ones first so
     // a grant costs one query, and the other set only when that fails. A
     // token can also be issued and consumed yet not open the target (seen on
@@ -412,10 +428,14 @@ BOOL wq_grant_with_diagnostics(NSString *path, NSInteger *failureCode, int *syst
         if (usedAlt != !wq_system_areas_reachable())
             wq_log(@"grant: the %@ query flags work on this device", usedAlt ? @"alternative" : @"standard");
     }
-    if (handle >= 0) [gGrantTable store:handle forKey:key];  // failures are retried next time
+    if (handle >= 0) {
+        [gGrantLock lock];
+        [gGrantTable store:handle forKey:key];  // failures are retried next time
+        [gGrantLock unlock];
+    }
     if (handle < 0 && failureCode) *failureCode = (NSInteger)handle;
     if (handle == -10 && systemError) *systemError = EPERM;
-    [gGrantLock unlock];
+    [gQueryLock unlock];
     return handle >= 0;
 }
 
@@ -429,16 +449,23 @@ BOOL wq_grant_acquire(NSString *path)
     if (wqm_token_covers_path(key) &&
         lstat(key.fileSystemRepresentation, &tokenStat) == 0 &&
         wq_grant_opens(key)) return YES;
-    if (!wq_grant(path)) return NO;   // also creates the lock on first use
-    [gGrantLock lock];
-    // Granted again under the lock (a no-op when held), so the grant cannot be
-    // dropped between the check and the borrow. It may be one made elsewhere;
-    // borrowing it keeps it until the matching wq_grant_release. A path that
-    // needed no grant is not in the table, and its release is a no-op.
-    BOOL granted = wq_grant(path);
-    if (granted) [gGrantTable borrow:wq_norm(path)];
-    [gGrantLock unlock];
-    return granted;
+    // Grant first, then borrow under the table lock only. The table lock is
+    // never held across a query (that could deadlock against a query that
+    // needs the table lock to store its result, and would stall every
+    // other grant behind it). If the grant was evicted in the gap, grant
+    // again; a token-covered path returns above and holds no borrow.
+    for (int attempt = 0; attempt < 3; attempt++) {
+        if (!wq_grant(path)) return NO;   // also creates the locks on first use
+        [gGrantLock lock];
+        BOOL borrowed = [gGrantTable borrow:key];
+        [gGrantLock unlock];
+        if (borrowed) return YES;
+        struct stat retryStat;
+        if (wqm_token_covers_path(key) &&
+            lstat(key.fileSystemRepresentation, &retryStat) == 0 &&
+            wq_grant_opens(key)) return YES;
+    }
+    return NO;
 }
 
 void wq_grant_release(NSString *path)
@@ -447,15 +474,6 @@ void wq_grant_release(NSString *path)
     [gGrantLock lock];
     [gGrantTable giveBack:wq_norm(path)];
     [gGrantLock unlock];
-}
-
-NSUInteger wq_grant_borrow_count(NSString *path)
-{
-    if (!gGrantLock) return 0;
-    [gGrantLock lock];
-    NSUInteger borrows = [gGrantTable borrowsForKey:wq_norm(path)];
-    [gGrantLock unlock];
-    return borrows;
 }
 
 void wq_drop_grant(NSString *path)
@@ -475,16 +493,10 @@ static BOOL wq_is_denied(int err) { return err == EPERM || err == EACCES; }
 static NSString *wq_test_backup_root;
 static NSString *wq_test_app_backup_root;
 static int64_t wq_test_volume_limit = -1;
-static void (^wq_test_mutation_hook)(NSString *stage, NSString *path);
 static void (^wq_test_tree_hook)(NSString *stage, NSString *path);
-static void (^wq_test_stream_hook)(NSString *stage, NSString *path);
 #define WQ_TREE_HOOK(stage, path) do { if (wq_test_tree_hook) wq_test_tree_hook(stage, path); } while (0)
-#define WQ_MUTATION_HOOK(stage, path) do { if (wq_test_mutation_hook) wq_test_mutation_hook(stage, path); } while (0)
-#define WQ_STREAM_HOOK(stage, path) do { if (wq_test_stream_hook) wq_test_stream_hook(stage, path); } while (0)
 #else
-#define WQ_MUTATION_HOOK(stage, path) do {} while (0)
 #define WQ_TREE_HOOK(stage, path) do {} while (0)
-#define WQ_STREAM_HOOK(stage, path) do {} while (0)
 #endif
 
 NSString *wq_backup_root(void)
@@ -520,8 +532,13 @@ BOOL wq_is_backup_storage_path(NSString *path)
         if (canonical.length) [roots addObject:canonical];
     }
 #endif
+    // Text, then symlink-resolved: a link inside an allowed folder that
+    // points into the backup library is backup storage too.
+    NSString *resolved = WQMResolvedPathForSafetyCheck(path);
     for (NSString *root in roots) {
-        if ([original isEqualToString:root] || [original hasPrefix:[root stringByAppendingString:@"/"]]) return YES;
+        NSString *prefix = [root stringByAppendingString:@"/"];
+        if ([original isEqualToString:root] || [original hasPrefix:prefix] ||
+            [resolved isEqualToString:root] || [resolved hasPrefix:prefix]) return YES;
     }
     return NO;
 }
@@ -529,46 +546,7 @@ BOOL wq_is_backup_storage_path(NSString *path)
 static int wq_open(NSString *path, int flags, mode_t mode);
 static int wq_open_directory_flags(NSString *path, int flags);
 
-// Copies everything from fd `in` to fd `out` in chunks; fsyncs `out`.
-static BOOL wq_stream(int in, int out, NSString **errorText)
-{
-    static const size_t kChunk = 1 << 20;
-    uint8_t *buf = malloc(kChunk);
-    if (!buf) { if (errorText) *errorText = @"内存不足"; return NO; }
-    BOOL ok = YES;
-    for (;;) {
-        ssize_t n = read(in, buf, kChunk);
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0) { ok = NO; if (errorText) *errorText = wq_errno(errno); break; }
-        if (n == 0) break;
-        for (ssize_t done = 0; done < n; ) {
-            ssize_t w = write(out, buf + done, (size_t)(n - done));
-            if (w < 0 && errno == EINTR) continue;
-            if (w <= 0) { ok = NO; if (errorText) *errorText = wq_errno(w == 0 ? EIO : errno); break; }
-            done += w;
-        }
-        if (!ok) break;
-    }
-    free(buf);
-    if (ok && fsync(out) != 0) { ok = NO; if (errorText) *errorText = wq_errno(errno); }
-    return ok;
-}
-
 #pragma mark - File operations
-
-static NSDictionary<NSString *, NSNumber *> *wq_version_for_stat(const struct stat *st)
-{
-    return @{ @"device": @(st->st_dev), @"inode": @(st->st_ino), @"size": @(st->st_size),
-              @"modifiedSeconds": @(st->st_mtimespec.tv_sec), @"modifiedNanoseconds": @(st->st_mtimespec.tv_nsec),
-              @"changedSeconds": @(st->st_ctimespec.tv_sec), @"changedNanoseconds": @(st->st_ctimespec.tv_nsec) };
-}
-
-NSDictionary<NSString *, NSNumber *> *wq_file_version(NSString *path)
-{
-    struct stat st;
-    if (!wq_stat(path, &st) || !S_ISREG(st.st_mode)) return nil;
-    return wq_version_for_stat(&st);
-}
 
 NSArray<NSString *> *wq_list(NSString *dir, NSString **errorText)
 {
@@ -629,56 +607,6 @@ NSData *wq_read(NSString *path, NSUInteger maxBytes, NSString **errorText)
     }
     close(fd);
     return data;
-}
-
-BOOL wq_copy_to_local(NSString *path, NSString *dest, NSString **errorText)
-{
-    if (!WQAbsolutePathGrammar(WQCanonicalVarPath(path)) || !WQAbsolutePathGrammar(WQCanonicalVarPath(dest))) {
-        if (errorText) *errorText = @"复制路径无效";
-        return NO;
-    }
-    if (wq_is_backup_storage_path(dest)) {
-        if (errorText) *errorText = @"备份存储不能通过文件浏览修改。";
-        return NO;
-    }
-    int in = wq_open(path, O_RDONLY, 0);
-    if (in < 0) { if (errorText) *errorText = wq_errno(errno); return NO; }
-    struct stat source, destination;
-    if (fstat(in, &source) != 0) { close(in); return NO; }
-    // stat intentionally follows a destination alias for this identity check.
-    if (stat(dest.fileSystemRepresentation, &destination) == 0 && WQSameObject(&source, &destination)) {
-        close(in); if (errorText) *errorText = @"源和目标是同一个文件"; return NO;
-    }
-    int parent = WQOpenDirectoryNoLinks(dest.stringByDeletingLastPathComponent);
-    if (parent < 0) { if (errorText) *errorText = wq_errno(errno); close(in); return NO; }
-    NSString *stage = [@".wq-local-copy-" stringByAppendingString:NSUUID.UUID.UUIDString];
-    int out = WQOpenRegularAt(parent, stage.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL, 0644);
-    if (out < 0) { if (errorText) *errorText = wq_errno(errno); close(parent); close(in); return NO; }
-    BOOL ok = wq_stream(in, out, errorText);
-    struct stat after;
-    if (ok && (fstat(in, &after) != 0 || ![wq_version_for_stat(&source) isEqualToDictionary:wq_version_for_stat(&after)])) {
-        ok = NO; if (errorText) *errorText = @"复制过程中源文件已变化";
-    }
-    close(in);
-    if (close(out) != 0 && ok) { ok = NO; if (errorText) *errorText = wq_errno(errno); }
-    // Recheck aliases after the potentially long stream, still before replacing.
-    if (ok && fstatat(parent, dest.lastPathComponent.fileSystemRepresentation, &destination, 0) == 0 && WQSameObject(&source, &destination)) {
-        ok = NO; if (errorText) *errorText = @"源和目标是同一个文件";
-    }
-    if (ok) {
-        struct stat entry;
-        if (fstatat(parent, dest.lastPathComponent.fileSystemRepresentation, &entry, AT_SYMLINK_NOFOLLOW) == 0 &&
-            !S_ISREG(entry.st_mode) && !S_ISLNK(entry.st_mode)) {
-            ok = NO; if (errorText) *errorText = @"目标不是普通文件";
-        }
-    }
-    if (ok && renameat(parent, stage.fileSystemRepresentation, parent, dest.lastPathComponent.fileSystemRepresentation) != 0) {
-        ok = NO; if (errorText) *errorText = wq_errno(errno);
-    }
-    if (ok && fsync(parent) != 0) { ok = NO; if (errorText) *errorText = wq_errno(errno); }
-    if (!ok) unlinkat(parent, stage.fileSystemRepresentation, 0);
-    close(parent);
-    return ok;
 }
 
 NSString *wq_permission_hint(NSString *path, BOOL forWriting)
@@ -1126,7 +1054,6 @@ static BOOL wq_fsgetpath_sees_others(fsid_t fsid, int64_t maxInode, double *idsP
 // the app isn't in front) they don't start.
 static BOOL (*gFullScanConfirm)(NSString *what, int64_t ids, double seconds);
 static void (*gFullScanProgress)(int64_t done, int64_t total, BOOL finished);
-static WQScanCancellation *gFullScanStop;
 static _Atomic BOOL gFullScanDeclined;
 
 void wq_set_full_scan_ui(BOOL (*confirm)(NSString *what, int64_t ids, double seconds),
@@ -1134,11 +1061,6 @@ void wq_set_full_scan_ui(BOOL (*confirm)(NSString *what, int64_t ids, double sec
 {
     gFullScanConfirm = confirm;
     gFullScanProgress = progress;
-}
-
-void wq_full_scan_stop(void)
-{
-    @synchronized (NSNull.null) { [gFullScanStop cancel]; }
 }
 
 BOOL wq_full_scan_was_declined(void)
@@ -1157,13 +1079,11 @@ static WQScanCancellation *wq_full_scan_begin(NSString *what, int64_t ids, doubl
     }
     atomic_store(&gFullScanDeclined, NO);
     WQScanCancellation *stop = [WQScanCancellation new];
-    @synchronized (NSNull.null) { gFullScanStop = stop; }
     return stop;
 }
 
 static void wq_full_scan_end(WQScanCancellation *stop)
 {
-    @synchronized (NSNull.null) { if (gFullScanStop == stop) gFullScanStop = nil; }
     if (gFullScanProgress) gFullScanProgress(0, 0, YES);
     if (stop.isCancelled) wq_log(@"scan: full scan stopped");
 }
@@ -1413,6 +1333,9 @@ inodeScan:;
 @interface WQScanSlot : NSObject
 @property (nonatomic, copy) NSDictionary<NSString *, NSArray<NSString *> *> *scan;
 @property (nonatomic) NSTimeInterval at;
+/// Bumped by invalidation, so a scan that started before it cannot
+/// refill the cache with pre-invalidation data when it finishes.
+@property (nonatomic) NSUInteger generation;
 @property (nonatomic, strong) dispatch_group_t group;
 @property (nonatomic, strong) NSMutableDictionary *box;
 @end
@@ -1433,6 +1356,7 @@ static void wq_scan_slots_clear(void)
         WQScanSlot *slot = wq_scan_slot(i == 1);
         slot.scan = nil;
         slot.at = 0;
+        slot.generation += 1;
     }
 }
 
@@ -1468,6 +1392,7 @@ static NSArray<NSString *> *wq_shared_children(NSString *base, fsid_t fsid, WQSc
             qos_class_t qos = progress ? QOS_CLASS_USER_INITIATED : QOS_CLASS_UTILITY;
             dispatch_group_t started = dispatch_group_create();
             NSMutableDictionary *startedBox = [NSMutableDictionary new];
+            NSUInteger generation = slot.generation;
             slot.group = started;
             slot.box = startedBox;
             dispatch_group_enter(started);
@@ -1483,9 +1408,13 @@ static NSArray<NSString *> *wq_shared_children(NSString *base, fsid_t fsid, WQSc
                              scan ? @"listed" : @"failed");
                 @synchronized (gSharedScanGuard) {
                     if (scan) {
+                        // Waiters who asked before invalidation still get
+                        // their result; it just must not become the cache.
                         startedBox[@"scan"] = scan;
-                        slot.scan = scan;
-                        slot.at = NSDate.date.timeIntervalSinceReferenceDate;
+                        if (slot.generation == generation) {
+                            slot.scan = scan;
+                            slot.at = NSDate.date.timeIntervalSinceReferenceDate;
+                        }
                     }
                     slot.group = nil;
                     slot.box = nil;
@@ -1752,6 +1681,8 @@ static BOOL wq_directory_current(NSString *path, int fd)
 
 static BOOL wq_remove_entry(int parent, NSString *name, NSString *path, unsigned long long *freed,
                             WQScanCancellation *cancellation);
+static BOOL wq_purge_fd_excluding(int fd, NSString *path, NSSet<NSString *> *excludedNames,
+                                  unsigned long long *freed, WQScanCancellation *cancellation);
 
 // Purge uses fd-relative removal, so the path is only a swap detector. One
 // lstat is enough; reopening every ancestor for every child is needlessly
@@ -1764,6 +1695,12 @@ static BOOL wq_purge_root_matches(NSString *path, int fd)
 }
 
 static BOOL wq_purge_fd(int fd, NSString *path, unsigned long long *freed, WQScanCancellation *cancellation)
+{
+    return wq_purge_fd_excluding(fd, path, nil, freed, cancellation);
+}
+
+static BOOL wq_purge_fd_excluding(int fd, NSString *path, NSSet<NSString *> *excludedNames,
+                                  unsigned long long *freed, WQScanCancellation *cancellation)
 {
     int listing = dup(fd);
     if (listing < 0) return NO;
@@ -1778,6 +1715,7 @@ static BOOL wq_purge_fd(int fd, NSString *path, unsigned long long *freed, WQSca
         if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
         NSString *name = [NSFileManager.defaultManager stringWithFileSystemRepresentation:entry->d_name length:strlen(entry->d_name)];
         if (!name) { ok = NO; break; }
+        if ([excludedNames containsObject:name]) continue;
         WQ_TREE_HOOK(@"purgeChild", path);
         // Fail closed on changed ancestry; all removal remains fd-relative even
         // in the final race window. Symlink children are unlinked, never followed.
@@ -1836,6 +1774,22 @@ BOOL wq_purge_contents_cancellable(NSString *dir, unsigned long long *freed, WQS
 BOOL wq_purge_contents(NSString *dir, unsigned long long *freed)
 {
     return wq_purge_contents_cancellable(dir, freed, nil);
+}
+
+BOOL wq_purge_contents_excluding(NSString *dir, NSSet<NSString *> *excludedNames,
+                                 unsigned long long *freed)
+{
+    if (!excludedNames.count) return wq_purge_contents(dir, freed);
+    if (!WQAbsolutePathGrammar(WQCanonicalVarPath(dir))) return NO;
+    int fd = wq_open_directory(dir);
+    if (fd < 0) {
+        if (errno == ENOENT) return YES;
+        wq_log(@"purge: %@ -> unsafe ancestry or inaccessible (%@)", dir, wq_errno(errno));
+        return NO;
+    }
+    BOOL ok = wq_purge_fd_excluding(fd, dir, excludedNames, freed, nil);
+    close(fd);
+    return ok;
 }
 
 // Flush a completed staging tree without following any links or opening special
@@ -2015,11 +1969,6 @@ BOOL wq_copy_entry(NSString *src, NSString *dst, NSString **errorText)
     }
     if (exists) [fm removeItemAtPath:staged error:nil];
     return YES;
-}
-
-BOOL wq_copy_contents(NSString *srcDir, NSString *dstDir, NSString **errorText)
-{
-    return wq_copy_contents_impl(srcDir, dstDir, nil, nil, errorText);
 }
 
 // Container-manager enumeration is a second, permission-independent way to

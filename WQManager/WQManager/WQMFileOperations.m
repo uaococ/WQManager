@@ -12,7 +12,6 @@
 #import <stdio.h>
 #import <string.h>
 #import <sys/stat.h>
-#import <unistd.h>
 
 @implementation WQMFilePasteboard {
     NSArray<NSString *> *_paths;
@@ -112,8 +111,12 @@ static NSString *WQMErrorText(NSError *error)
                        [@".wqm-paste-stage-" stringByAppendingString:NSUUID.UUID.UUIDString]];
     NSError *error = nil;
     if (![manager copyItemAtPath:source toPath:stage error:&error]) {
-        [manager removeItemAtPath:stage error:nil];
-        if (errorText) *errorText = WQMErrorText(error);
+        NSError *cleanupError = nil;
+        BOOL cleaned = ![manager fileExistsAtPath:stage] ||
+            [manager removeItemAtPath:stage error:&cleanupError];
+        if (errorText) *errorText = cleaned ? WQMErrorText(error)
+            : [NSString stringWithFormat:@"%@; staging cleanup failed: %@",
+               WQMErrorText(error), WQMErrorText(cleanupError)];
         return NO;
     }
     // Swap keeps the old item at the staging name until the new one is in
@@ -121,11 +124,26 @@ static NSString *WQMErrorText(NSError *error)
     if (renamex_np(stage.fileSystemRepresentation, destination.fileSystemRepresentation,
                    replace ? RENAME_SWAP : RENAME_EXCL) != 0) {
         int failure = errno;
-        [manager removeItemAtPath:stage error:nil];
-        if (errorText) *errorText = [NSString stringWithUTF8String:strerror(failure)];
+        NSError *cleanupError = nil;
+        BOOL cleaned = [manager removeItemAtPath:stage error:&cleanupError];
+        if (errorText) *errorText = cleaned
+            ? [NSString stringWithUTF8String:strerror(failure)]
+            : [NSString stringWithFormat:@"%s; staging cleanup failed: %@",
+               strerror(failure), WQMErrorText(cleanupError)];
         return NO;
     }
-    if (replace) [manager removeItemAtPath:stage error:nil];   // the old item
+    if (replace) {
+        // The new item is in place and the old one sits at the staging
+        // name. Failing to remove it is a partial success, not a failed
+        // copy: say so in *errorText and still report the landing, or
+        // the caller retries and duplicates what already arrived.
+        NSError *cleanupError = nil;
+        if (![manager removeItemAtPath:stage error:&cleanupError] && errorText) {
+            *errorText = [NSString stringWithFormat:
+                          @"replaced, but the old item could not be removed: %@",
+                          WQMErrorText(cleanupError)];
+        }
+    }
     return YES;
 }
 
@@ -177,16 +195,23 @@ static NSString *WQMErrorText(NSError *error)
             ok = [self stagedCopy:source toDirectory:directory destination:destination
                           replace:exists error:&failure];
             if (ok && move) {
+                // The copy landed; only removing the source failed. That
+                // is a partial success (both copies exist), reported
+                // through *errorText while still counting as landed, so
+                // the caller does not paste it again and duplicate it.
                 NSError *removeError = nil;
                 if (![manager removeItemAtPath:source error:&removeError]) {
-                    ok = NO;
-                    failure = WQMErrorText(removeError);
+                    failure = [NSString stringWithFormat:
+                               @"copied, but the source could not be removed: %@",
+                               WQMErrorText(removeError)];
                 }
             }
         }
         if (ok) landed++;
-        else firstFailure = firstFailure ?: [NSString stringWithFormat:@"%@: %@",
+        if (!ok || failure) {
+            firstFailure = firstFailure ?: [NSString stringWithFormat:@"%@: %@",
                                             name, failure ?: @"failed"];
+        }
     }
     if (skippedOut) *skippedOut = skipped;
     if (errorText && firstFailure) *errorText = firstFailure;

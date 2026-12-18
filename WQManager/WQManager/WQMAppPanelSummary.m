@@ -91,18 +91,13 @@
         summary.sevenDayChange = [WQMScanHistory changeForApp:app overDays:7];
 
         NSUInteger backupCount = 0;
-        NSDate *latestBackupAt = nil;
         if (bundleIdentifier.length) {
             for (WQMBackupRecord *record in [WQMBackupStore allBackups]) {
                 if (![record.bundleIdentifier isEqualToString:bundleIdentifier]) continue;
                 backupCount++;
-                if (!latestBackupAt || [record.createdAt compare:latestBackupAt] == NSOrderedDescending) {
-                    latestBackupAt = record.createdAt;
-                }
             }
         }
         summary.backupCount = backupCount;
-        summary.latestBackupAt = latestBackupAt;
 
         for (WQMTrashSession *session in [WQMTrashStore sessions]) {
             for (WQMTrashItem *item in session.items) {

@@ -28,7 +28,7 @@ static inline BOOL WQMFileIndexCanReuse(WQMFileIndexSignature stored, WQMFileCat
     return [reason isEqualToString:@"over 50,000 files"] || [reason isEqualToString:@"over 100,000 entries"];
 }
 
-/// One file catalog per app container, shared by Large Files and Find Files.
+/// One file catalog per app container, shared by the global file search.
 /// Every request reads the container's signature again (about a millisecond)
 /// and rebuilds the catalog only when it changed, so a second visit, or the
 /// other page, does not walk unchanged apps again. Kept in memory only, and
@@ -51,7 +51,6 @@ static inline BOOL WQMFileIndexCanReuse(WQMFileIndexSignature stored, WQMFileCat
                                           cancellation:(WQMFileCatalogCancellation *)cancellation
                                                 reused:(BOOL *_Nullable)reused;
 
-- (void)removeAll;
 
 @end
 

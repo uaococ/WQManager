@@ -158,7 +158,7 @@ static const NSUInteger kWQMPreviewHexBytes = 4096;
 {
     // Export to Files, not the share sheet: the file lives in another
     // app's container, which the share sheet cannot read.
-    [WQMFileExport exportPaths:@[self.filePath] from:self completion:nil];
+    [WQMFileExport exportPath:self.filePath from:self completion:nil];
 }
 
 #pragma mark - Image

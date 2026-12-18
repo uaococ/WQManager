@@ -1,5 +1,4 @@
 #import "WQMTheme.h"
-#import <CoreText/CoreText.h>
 
 static UIColor *WQMDynamicColor(UIColor *light, UIColor *dark)
 {
@@ -57,12 +56,6 @@ void WQMSettingsApplyMinimumRowHeight(UITableViewCell *cell)
 {
     return WQMDynamicColor(UIColor.whiteColor,
                            [UIColor colorWithRed:0.11 green:0.11 blue:0.118 alpha:1.0]);
-}
-
-+ (UIColor *)raisedSurfaceColor
-{
-    return WQMDynamicColor([UIColor colorWithWhite:0.995 alpha:1.0],
-                           [UIColor colorWithWhite:0.125 alpha:1.0]);
 }
 
 + (UIColor *)textPrimaryColor
@@ -198,11 +191,6 @@ void WQMSettingsApplyMinimumRowHeight(UITableViewCell *cell)
     [generator notificationOccurred:type];
 }
 
-+ (UIEdgeInsets)tabContentInset
-{
-    return UIEdgeInsetsMake(4, 0, 24, 0);
-}
-
 @end
 
 #pragma mark - Hero card
@@ -324,13 +312,6 @@ UIButtonConfiguration *WQMPillConfiguration(BOOL primary, NSString *title, CGFlo
     return pill;
 }
 
-void WQMPillApplyOutline(UIButtonConfiguration *pill)
-{
-    pill.background.backgroundColor = UIColor.systemBackgroundColor;
-    pill.background.strokeColor = WQMHairlineColor();
-    pill.background.strokeWidth = 1;
-}
-
 #pragma mark - Motion
 
 /// The curve of the app's moves: quick off the mark, a long soft landing.
@@ -383,7 +364,7 @@ void WQMMotionPopIn(UIView *view, CGFloat scale, NSTimeInterval delay)
 }
 
 /// Changes a label's text at once, with no sliding or ghost copy
-/// (Tina 2026-12-15: the swap animation ghosted while typing in search).
+/// (ucoooa 2026-12-15: the swap animation ghosted while typing in search).
 void WQMMotionSwapText(UILabel *label, void (^update)(void))
 {
     (void)label;
@@ -466,7 +447,7 @@ void WQMMotionPress(UIView *view, BOOL pressed)
            update:(void (^)(double value, BOOL finished))update
 {
     // Numbers land on their final value at once; the counting animation
-    // is gone everywhere (Tina 2026-12-15).
+    // is gone everywhere (ucoooa 2026-12-15).
     (void)from; (void)duration;
     [self stop];
     if (update) update(to, YES);

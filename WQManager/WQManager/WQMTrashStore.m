@@ -7,6 +7,9 @@
 #import "WQAppsSupport.h"
 #import "WQAccessSafety.h"
 #import "WQMBackupStorage.h"
+#import "WQMSafetyPolicy.h"
+#import "WQAccess.h"
+#include <sys/stat.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -36,6 +39,45 @@ static BOOL WQMTrashLeafValid(NSString *leaf)
 {
     return leaf.length && ![leaf isEqualToString:@"."] && ![leaf isEqualToString:@".."] &&
         [leaf rangeOfString:@"/"].location == NSNotFound && [leaf rangeOfString:@"\0"].location == NSNotFound;
+}
+
+/// Manifest values are untrusted plist data: only NSNumber may answer
+/// numeric questions. A string/array/dictionary in a numeric field is
+/// treated as absent instead of crashing on an unrecognised selector.
+static NSNumber *WQMTrashNumber(id value)
+{
+    return [value isKindOfClass:NSNumber.class] ? value : nil;
+}
+
+static NSString *WQMTrashCanonical(NSString *path)
+{
+    NSString *canonical = WQCanonicalVarPath(path.stringByStandardizingPath);
+    while (canonical.length > 1 && [canonical hasSuffix:@"/"]) {
+        canonical = [canonical substringToIndex:canonical.length - 1];
+    }
+    return canonical;
+}
+
+/// The two components below the trash root for a stored item
+/// ("<session>/<leaf>"), or nil when the path is anywhere else. A crafted
+/// manifest or item must never make delete/restore act outside the bin.
+static NSArray<NSString *> *WQMTrashStoredComponents(NSString *path, NSString *rootPath)
+{
+    if (!path.length || !rootPath.length) return nil;
+    NSString *relative = WQRelativePathInside(WQMTrashCanonical(rootPath),
+                                              WQMTrashCanonical(path));
+    NSArray<NSString *> *parts = relative.pathComponents;
+    if (parts.count != 2 || !WQMTrashLeafValid(parts[0]) ||
+        !WQMTrashLeafValid(parts[1]) ||
+        [parts[1] isEqualToString:kWQMTrashManifest]) return nil;
+    return parts;
+}
+
+static BOOL WQMTrashSessionIsRealDirectory(NSString *sessionPath)
+{
+    struct stat st;
+    return lstat(sessionPath.fileSystemRepresentation, &st) == 0 &&
+        S_ISDIR(st.st_mode);
 }
 
 @implementation WQMTrashItem
@@ -113,10 +155,17 @@ static BOOL WQMTrashLeafValid(NSString *leaf)
 
 + (void)discardEmptySessionAtPath:(NSString *)sessionPath
 {
+    NSString *relative = WQRelativePathInside(WQMTrashCanonical([self rootPath]),
+                                              WQMTrashCanonical(sessionPath ?: @""));
+    if (!relative || relative.pathComponents.count != 1 ||
+        !WQMTrashLeafValid(relative) ||
+        !WQMTrashSessionIsRealDirectory(sessionPath)) return;
     NSArray<NSString *> *entries = [NSFileManager.defaultManager contentsOfDirectoryAtPath:sessionPath error:NULL];
     if (!entries) return;
     if ([entries isEqualToArray:@[kWQMTrashManifest]]) {
         NSString *manifest = [sessionPath stringByAppendingPathComponent:kWQMTrashManifest];
+        struct stat st;
+        if (lstat(manifest.fileSystemRepresentation, &st) != 0 || !S_ISREG(st.st_mode)) return;
         if (unlink(manifest.fileSystemRepresentation) != 0) return;
     } else if (entries.count) {
         return;
@@ -132,18 +181,25 @@ static BOOL WQMTrashLeafValid(NSString *leaf)
     NSMutableArray<WQMTrashSession *> *sessions = [NSMutableArray new];
     for (NSString *name in names) {
         if ([name hasPrefix:@"."]) continue;
+        if (!WQMTrashLeafValid(name)) continue;
         NSString *path = [root stringByAppendingPathComponent:name];
-        BOOL directory = NO;
-        if (![manager fileExistsAtPath:path isDirectory:&directory] || !directory) continue;
+        // lstat, not fileExists: a symlinked session would list (and later
+        // delete/restore) files outside the bin.
+        if (!WQMTrashSessionIsRealDirectory(path)) continue;
 
         WQMTrashSession *session = [WQMTrashSession new];
         session.name = name;
         session.path = path;
         NSDictionary *attributes = [manager attributesOfItemAtPath:path error:NULL];
-        session.createdAt = attributes[NSFileCreationDate] ?: attributes[NSFileModificationDate] ?: NSDate.date;
+        id created = attributes[NSFileCreationDate];
+        id modified = attributes[NSFileModificationDate];
+        session.createdAt = [created isKindOfClass:NSDate.class] ? created
+            : [modified isKindOfClass:NSDate.class] ? modified : NSDate.date;
 
-        NSDictionary *manifest = [NSDictionary dictionaryWithContentsOfFile:
-                                  [path stringByAppendingPathComponent:kWQMTrashManifest]];
+        id manifestObject = [NSDictionary dictionaryWithContentsOfFile:
+                             [path stringByAppendingPathComponent:kWQMTrashManifest]];
+        NSDictionary *manifest = [manifestObject isKindOfClass:NSDictionary.class]
+            ? manifestObject : nil;
         NSString *source = manifest[kWQMTrashManifestSource];
         session.sourcePath = [source isKindOfClass:NSString.class] && [source length] ? source : nil;
         NSArray *entries = [manifest[kWQMTrashManifestItems] isKindOfClass:NSArray.class]
@@ -162,8 +218,8 @@ static BOOL WQMTrashLeafValid(NSString *leaf)
                 NSString *displayName = entry[kWQMTrashItemDisplayName];
                 item.name = [displayName isKindOfClass:NSString.class] && displayName.length ? displayName : itemName;
                 item.path = [path stringByAppendingPathComponent:itemName];
-                item.directory = [entry[kWQMTrashItemDirectory] boolValue];
-                item.bytes = [entry[kWQMTrashItemBytes] unsignedLongLongValue];
+                item.directory = WQMTrashNumber(entry[kWQMTrashItemDirectory]).boolValue;
+                item.bytes = WQMTrashNumber(entry[kWQMTrashItemBytes]).unsignedLongLongValue;
                 NSString *original = entry[kWQMTrashItemOriginalPath];
                 item.originalPath = [original isKindOfClass:NSString.class] && original.length
                     ? original
@@ -172,8 +228,8 @@ static BOOL WQMTrashLeafValid(NSString *leaf)
                 NSString *container = entry[kWQMTrashItemContainerPath];
                 item.bundleIdentifier = [bundleIdentifier isKindOfClass:NSString.class] ? bundleIdentifier : nil;
                 item.containerPath = [container isKindOfClass:NSString.class] && container.isAbsolutePath ? container : nil;
-                item.containerDevice = (dev_t)[entry[kWQMTrashItemContainerDevice] unsignedLongLongValue];
-                item.containerInode = (ino_t)[entry[kWQMTrashItemContainerInode] unsignedLongLongValue];
+                item.containerDevice = (dev_t)WQMTrashNumber(entry[kWQMTrashItemContainerDevice]).unsignedLongLongValue;
+                item.containerInode = (ino_t)WQMTrashNumber(entry[kWQMTrashItemContainerInode]).unsignedLongLongValue;
                 if ([entry[WQMTrashItemKindKey] isEqual:WQMTrashItemKindBackup]) {
                     NSString *relative = entry[WQMTrashItemBackupRelativePathKey];
                     // Two leaves inside the library ("bundle/name"), never a path out of it.
@@ -256,6 +312,20 @@ static BOOL WQMTrashFail(NSError *_Nullable *_Nullable error, WQMTrashRestoreErr
         return WQMTrashFail(error, WQMTrashRestoreErrorUnknownDestination, @"unknown destination");
     }
     NSString *folder = item.originalPath.stringByDeletingLastPathComponent;
+    // The stored item must be exactly one leaf inside one session inside
+    // the bin, and the destination must not be a protected system path,
+    // the bin itself, or backup storage. This applies with or without a
+    // recorded container identity: an old record is not a licence to
+    // plant a file in a protected place.
+    NSArray<NSString *> *stored = WQMTrashStoredComponents(item.path, [self rootPath]);
+    if (!stored ||
+        [WQMSafetyPolicy isProtectedSystemPath:item.originalPath] ||
+        [WQMSafetyPolicy isProtectedSystemPath:folder] ||
+        wq_is_backup_storage_path(item.originalPath) ||
+        WQRelativePathInside(WQMTrashCanonical([self rootPath]),
+                             WQMTrashCanonical(item.originalPath)) != nil) {
+        return WQMTrashFail(error, WQMTrashRestoreErrorUnknownDestination, @"unknown destination");
+    }
 
     // The destination folder is opened, never created: a folder that is gone
     // was deleted on purpose, and rebuilding it would put data where no app
@@ -283,7 +353,9 @@ static BOOL WQMTrashFail(NSError *_Nullable *_Nullable error, WQMTrashRestoreErr
         close(parent);
         return WQMTrashFail(error, WQMTrashRestoreErrorDestinationExists, @"destination exists");
     }
-    int session = WQOpenDirectoryNoLinks(item.path.stringByDeletingLastPathComponent);
+    int trashRoot = WQOpenDirectoryNoLinks([self rootPath]);
+    int session = trashRoot >= 0 ? WQOpenDirectoryBelow(trashRoot, stored[0]) : -1;
+    if (trashRoot >= 0) close(trashRoot);
     if (session < 0) {
         close(parent);
         return WQMTrashFail(error, WQMTrashRestoreErrorItemMissing, @"item missing");
@@ -308,24 +380,50 @@ static BOOL WQMTrashFail(NSError *_Nullable *_Nullable error, WQMTrashRestoreErr
 
 + (void)removeEmptySessionDirectoriesForItem:(WQMTrashItem *)item
 {
-    NSString *directory = [item.path stringByDeletingLastPathComponent];
-    NSArray<NSString *> *left = [NSFileManager.defaultManager contentsOfDirectoryAtPath:directory
-                                                                                 error:NULL] ?: @[];
+    NSArray<NSString *> *stored = WQMTrashStoredComponents(item.path, [self rootPath]);
+    if (!stored) return;
+    NSString *directory = [[self rootPath] stringByAppendingPathComponent:stored[0]];
+    if (!WQMTrashSessionIsRealDirectory(directory)) return;
+    NSError *listError = nil;
+    NSArray<NSString *> *left = [NSFileManager.defaultManager
+        contentsOfDirectoryAtPath:directory error:&listError];
+    if (!left) return;   // unknown contents: delete nothing
     NSMutableArray<NSString *> *real = [NSMutableArray new];
     for (NSString *name in left) {
         if (![name hasPrefix:@"."]) [real addObject:name];
     }
     if (real.count == 1 && [real.firstObject isEqualToString:kWQMTrashManifest]) {
-        [NSFileManager.defaultManager removeItemAtPath:directory error:NULL];
+        // Unlink the manifest and rmdir the session: rmdir refuses a
+        // non-empty folder, so anything that appeared meanwhile survives
+        // instead of being removed recursively.
+        NSString *manifest = [directory stringByAppendingPathComponent:kWQMTrashManifest];
+        struct stat st;
+        if (lstat(manifest.fileSystemRepresentation, &st) == 0 && S_ISREG(st.st_mode) &&
+            unlink(manifest.fileSystemRepresentation) == 0) {
+            (void)rmdir(directory.fileSystemRepresentation);
+        }
+    } else if (real.count == 0 && left.count == 0) {
+        (void)rmdir(directory.fileSystemRepresentation);
     }
 }
 
 + (BOOL)removeItem:(WQMTrashItem *)item
 {
-    if (!item.path.length) return NO;
+    NSArray<NSString *> *stored = WQMTrashStoredComponents(item.path, [self rootPath]);
+    if (!stored) return NO;
+    NSString *sessionPath = [[self rootPath] stringByAppendingPathComponent:stored[0]];
+    if (!WQMTrashSessionIsRealDirectory(sessionPath)) return NO;
+    NSString *path = [sessionPath stringByAppendingPathComponent:stored[1]];
     struct stat st;
-    BOOL removed = [NSFileManager.defaultManager removeItemAtPath:item.path error:NULL] ||
-        (lstat(item.path.fileSystemRepresentation, &st) != 0 && errno == ENOENT);
+    if (lstat(path.fileSystemRepresentation, &st) != 0) return errno == ENOENT;
+    BOOL removed;
+    if (S_ISLNK(st.st_mode)) {
+        // Delete the link itself, never what it points at.
+        removed = unlink(path.fileSystemRepresentation) == 0;
+    } else {
+        removed = [NSFileManager.defaultManager removeItemAtPath:path error:NULL] ||
+            (lstat(path.fileSystemRepresentation, &st) != 0 && errno == ENOENT);
+    }
     if (removed) [self removeEmptySessionDirectoriesForItem:item];
     return removed;
 }
@@ -334,12 +432,22 @@ static BOOL WQMTrashFail(NSError *_Nullable *_Nullable error, WQMTrashRestoreErr
 {
     NSFileManager *manager = NSFileManager.defaultManager;
     NSString *root = [self rootPath];
-    NSArray<NSString *> *names = [manager contentsOfDirectoryAtPath:root error:NULL] ?: @[];
+    NSError *listError = nil;
+    NSArray<NSString *> *names = [manager contentsOfDirectoryAtPath:root error:&listError];
+    if (!names) return listError.code == NSFileReadNoSuchFileError;
     BOOL emptied = YES;
     for (NSString *name in names) {
+        if (!WQMTrashLeafValid(name)) { emptied = NO; continue; }
         NSString *path = [root stringByAppendingPathComponent:name];
         struct stat st;
-        if (![manager removeItemAtPath:path error:NULL] &&
+        if (lstat(path.fileSystemRepresentation, &st) != 0) {
+            if (errno != ENOENT) emptied = NO;
+            continue;
+        }
+        BOOL removed = S_ISLNK(st.st_mode)
+            ? unlink(path.fileSystemRepresentation) == 0
+            : [manager removeItemAtPath:path error:NULL];
+        if (!removed &&
             !(lstat(path.fileSystemRepresentation, &st) != 0 && errno == ENOENT)) emptied = NO;
     }
     return emptied;

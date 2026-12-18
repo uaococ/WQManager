@@ -541,6 +541,19 @@ static NSString *WQMChangesSignedBytes(long long bytes)
     WQMMotionPress(_capsule, highlighted);
 }
 
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView, _capsule]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
+}
+
 @end
 
 /// One scan of one app on a time line: a node on a vertical rule, the date,
@@ -650,6 +663,19 @@ static NSString *WQMChangesSignedBytes(long long bytes)
     _node.layer.borderColor = [_nodeColor resolvedColorWithTraitCollection:self.traitCollection].CGColor;
 }
 
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
+}
+
 @end
 
 /// The empty state of either list.
@@ -689,6 +715,19 @@ static NSString *WQMChangesSignedBytes(long long bytes)
     return self;
 }
 
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
+}
+
 @end
 
 #pragma mark - Controller
@@ -706,7 +745,6 @@ static NSString *WQMChangesSignedBytes(long long bytes)
 
 @implementation WQMStorageChangesViewController {
     NSArray<NSDictionary *> *_totals;
-    UIView *_headerContainer;
     UILabel *_windowLabel;
     UILabel *_countLabel;
     UILabel *_figureLabel;
@@ -845,7 +883,6 @@ static NSString *WQMChangesSignedBytes(long long bytes)
         [stack.widthAnchor constraintLessThanOrEqualToConstant:760],
         fill,
     ]];
-    _headerContainer = container;
     return container;
 }
 

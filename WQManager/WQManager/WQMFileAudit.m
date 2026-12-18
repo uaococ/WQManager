@@ -56,11 +56,10 @@ static NSSet<NSString *> *WQMExtensions(NSArray<NSString *> *values)
                                      appName:(NSString *)appName
                             bundleIdentifier:(NSString *)bundleIdentifier
                                containerPath:(NSString *)containerPath
-                                includeCaches:(BOOL)includeCaches
 {
     NSMutableArray<WQMAuditFile *> *result = [NSMutableArray new];
     for (WQMFileEntry *entry in catalog.files) {
-        if (!includeCaches && ![self isUserDataRelativePath:entry.relativePath]) continue;
+        if (![self isUserDataRelativePath:entry.relativePath]) continue;
         WQMAuditFile *file = [WQMAuditFile new];
         file.appName = appName ?: bundleIdentifier ?: @"";
         file.bundleIdentifier = bundleIdentifier ?: @"";
@@ -68,7 +67,6 @@ static NSSet<NSString *> *WQMExtensions(NSArray<NSString *> *values)
         file.relativePath = entry.relativePath;
         file.bytes = entry.bytes;
         file.modifiedAt = entry.modifiedAt;
-        file.entry = entry;
         [result addObject:file];
     }
     return result;
@@ -96,7 +94,6 @@ static NSSet<NSString *> *WQMExtensions(NSArray<NSString *> *values)
                                 category:(WQMFileCategory)category
                             minimumBytes:(unsigned long long)minimumBytes
                                     sort:(WQMFileSortOrder)sort
-                                   limit:(NSUInteger)limit
 {
     NSMutableArray<WQMAuditFile *> *matched = [NSMutableArray new];
     for (WQMAuditFile *file in files) {
@@ -119,7 +116,6 @@ static NSSet<NSString *> *WQMExtensions(NSArray<NSString *> *values)
         NSComparisonResult app = [a.appName localizedStandardCompare:b.appName];
         return app != NSOrderedSame ? app : [a.bundleIdentifier compare:b.bundleIdentifier];
     }];
-    if (limit && matched.count > limit) return [matched subarrayWithRange:NSMakeRange(0, limit)];
     return matched;
 }
 

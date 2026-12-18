@@ -37,6 +37,8 @@ static NSArray<UIColor *> *WQMBackupsSegmentColors(void)
 @property (nonatomic, strong, readonly) WQMAppsTile *importTile;
 @property (nonatomic, strong, readonly) WQMAppsTile *receiveTile;
 - (void)setGroups:(NSArray<WQMBackupGroup *> *)groups backupCount:(NSUInteger)count;
+/// First load still running: neither the empty words nor zeroes yet.
+- (void)setLoading;
 /// The orange notice of an interrupted restore; nil hides it.
 - (void)setRecoverySummary:(nullable NSString *)summary;
 /// On, the usage and the count of backups count to a new value. Off until the first load is in.
@@ -263,6 +265,23 @@ static NSArray<UIColor *> *WQMBackupsSegmentColors(void)
             NSFontAttributeName: small, NSForegroundColorAttributeName: UIColor.secondaryLabelColor}]];
     }
     return text;
+}
+
+- (void)setLoading
+{
+    [_counter stop];
+    _shownBytes = _shownCount = 0;
+    _targetBytes = -1;
+    _appsLabel.text = nil;
+    [_bar setFractions:@[] colors:@[]];
+    _valueLabel.attributedText = nil;
+    _valueLabel.text = WQML(@"INSPECT_LOADING", @"正在读取…");
+    _valueLabel.font = WQMScaledFont(34, UIFontWeightBold, UIFontTextStyleLargeTitle, 56);
+    _valueLabel.accessibilityLabel = _valueLabel.text;
+    _statusLabel.attributedText = nil;
+    // A space keeps the fourth row at its usual height while loading.
+    _statusLabel.text = @" ";
+    _statusLabel.accessibilityLabel = nil;
 }
 
 - (void)setGroups:(NSArray<WQMBackupGroup *> *)groups backupCount:(NSUInteger)count
@@ -497,6 +516,7 @@ static NSString *WQMBackupsItemKey(WQMBackupsItem *item)
     _overview = [[WQMBackupsOverviewView alloc] initWithFrame:CGRectMake(0, 0, table.bounds.size.width, 300)];
     [self configureOverviewActions];
     table.tableHeaderView = _overview;
+    [self applyOverview];
 
     self.refreshControl = [UIRefreshControl new];
     [self.refreshControl addTarget:self action:@selector(reloadBackups) forControlEvents:UIControlEventValueChanged];
@@ -644,18 +664,21 @@ static NSString *WQMBackupsItemKey(WQMBackupsItem *item)
             NSMutableSet<NSString *> *paths = [NSMutableSet new];
             for (WQMBackupRecord *backup in backups) if (backup.path.length) [paths addObject:backup.path];
             NSMutableSet<NSString *> *arrivals = nil;
-            if (self->_hasLoaded && self->_knownPaths) {
+            BOOL wasLoaded = self->_hasLoaded;
+            if (wasLoaded && self->_knownPaths) {
                 arrivals = [paths mutableCopy];
                 [arrivals minusSet:self->_knownPaths];
             }
             self->_knownPaths = paths;
             self->_backups = backups;
             self->_groups = groups;
+            // Loaded from here on, so the overview and the list show the
+            // real (possibly empty) state instead of the loading state.
+            self->_hasLoaded = YES;
             [self applyOverview];
             [self.refreshControl endRefreshing];
             if (arrivals.count && self.view.window && !WQMTheme.shouldReduceMotion) [self rebuildItemsShowingArrivals:arrivals];
             else [self rebuildItems];
-            self->_hasLoaded = YES;
             [self openPendingBundleIfNeeded];
             if (self->_entrancePending && self.view.window) [self playEntrance];
             // From here on the usage counts to a new value.
@@ -666,7 +689,8 @@ static NSString *WQMBackupsItemKey(WQMBackupsItem *item)
 
 - (void)applyOverview
 {
-    [_overview setGroups:_groups backupCount:_backups.count];
+    if (!_hasLoaded) [_overview setLoading];
+    else [_overview setGroups:_groups backupCount:_backups.count];
     [_overview setRecoverySummary:[WQMRestoreService activeRecoverySummary]];
     [self.view setNeedsLayout];
 }
@@ -875,7 +899,14 @@ static NSString *WQMBackupsItemKey(WQMBackupsItem *item)
     if (!_items.count) {
         WQMBackupEmptyCell *cell = [tableView dequeueReusableCellWithIdentifier:@"empty"] ?:
             [[WQMBackupEmptyCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"empty"];
-        if (_backups.count) {
+        cell.accessibilityIdentifier = _hasLoaded ? nil : @"backups.loading";
+        if (!_hasLoaded) {
+            // First load: a loading state, not "还没有备份" flashing before
+            // the backups have even been read.
+            [cell configureWithTitle:WQML(@"INSPECT_LOADING", @"正在读取…")
+                              detail:WQML(@"BACKUPS_LOADING_DETAIL", @"正在读取备份，请稍候。")
+                              symbol:@"hourglass"];
+        } else if (_backups.count) {
             [cell configureWithTitle:WQML(@"BACKUPS_NO_MATCH", @"没有符合搜索的备份")
                               detail:WQML(@"BACKUPS_ADJUST_SEARCH", @"换个 App 名称、拼音首字母或 Bundle ID 试试。")
                               symbol:@"magnifyingglass"];

@@ -1,7 +1,6 @@
 #import "WQMFileCatalog.h"
 #import "WQAccessSafety.h"
 #import <CommonCrypto/CommonDigest.h>
-#import <dirent.h>
 #import <string.h>
 #import "WQBulkListing.h"
 
@@ -18,8 +17,6 @@
 /// file was most of the cost of a scan. They are rebuilt on every read rather
 /// than cached, so entries can be read from any thread.
 @implementation WQMFileEntry {
-    NSDictionary<NSString *, NSNumber *> *_identity;
-    NSDate *_modifiedAt;
     BOOL _hasMetadata;
     dev_t _device;
     uint64_t _inode;
@@ -27,18 +24,16 @@
     struct timespec _modified;
     struct timespec _changed;
 }
-- (void)setIdentity:(NSDictionary<NSString *, NSNumber *> *)identity { _identity = [identity copy]; }
 - (NSDictionary<NSString *, NSNumber *> *)identity
 {
-    if (_identity || !_hasMetadata) return _identity;
+    if (!_hasMetadata) return nil;
     return @{@"Device": @(_device), @"Inode": @(_inode), @"Size": @(_size),
         @"MTime": @(_modified.tv_sec), @"MTimeNS": @(_modified.tv_nsec),
         @"CTime": @(_changed.tv_sec), @"CTimeNS": @(_changed.tv_nsec)};
 }
-- (void)setModifiedAt:(NSDate *)modifiedAt { _modifiedAt = modifiedAt; }
 - (NSDate *)modifiedAt
 {
-    if (_modifiedAt || !_hasMetadata) return _modifiedAt;
+    if (!_hasMetadata) return nil;
     return [NSDate dateWithTimeIntervalSince1970:_modified.tv_sec + _modified.tv_nsec / 1e9];
 }
 - (void)wq_setDevice:(dev_t)device inode:(uint64_t)inode size:(off_t)size
@@ -196,19 +191,6 @@ static NSData *WQMCatalogDigest(NSString *root, WQMFileEntry *entry, WQMFileCata
     catalog.skippedEntries = skipped;
     return catalog;
 }
-- (NSArray<WQMFileEntry *> *)filesMatching:(NSString *)query extension:(NSString *)extension
-                            minimumBytes:(unsigned long long)minimumBytes limit:(NSUInteger)limit
-{
-    NSMutableArray *matched = [NSMutableArray new];
-    NSString *suffix = [extension.lowercaseString stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"."]];
-    for (WQMFileEntry *file in self.files) {
-        if (file.bytes < minimumBytes || (query.length && [file.relativePath rangeOfString:query options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].location == NSNotFound) ||
-            (suffix.length && ![file.relativePath.pathExtension.lowercaseString isEqualToString:suffix])) continue;
-        if (matched.count >= limit) break;
-        [matched addObject:file];
-    }
-    return matched;
-}
 + (NSArray<NSDictionary *> *)compareOlder:(WQMFileCatalog *)older newer:(WQMFileCatalog *)newer
                                     exact:(BOOL)exact cancellation:(WQMFileCatalogCancellation *)cancellation
 {
@@ -226,8 +208,8 @@ static NSData *WQMCatalogDigest(NSString *root, WQMFileEntry *entry, WQMFileCata
         if (a && b) {
             BOOL changed = a.bytes != b.bytes;
             if (!changed && exact) {
-                NSData *hashA = a.contentDigest ?: WQMCatalogDigest(older.root, a, cancellation);
-                NSData *hashB = b.contentDigest ?: WQMCatalogDigest(newer.root, b, cancellation);
+                NSData *hashA = WQMCatalogDigest(older.root, a, cancellation);
+                NSData *hashB = WQMCatalogDigest(newer.root, b, cancellation);
                 if (!hashA || !hashB) return nil;
                 changed = ![hashA isEqual:hashB];
             } else if (!changed) changed = ![a.modifiedAt isEqualToDate:b.modifiedAt];

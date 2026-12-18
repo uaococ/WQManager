@@ -9,11 +9,11 @@ NS_ASSUME_NONNULL_BEGIN
 /// removed once the picker finishes, saved or cancelled.
 @interface WQMFileExport : NSObject
 
-/// Copies `paths` (files or folders) to staging, then presents the
+/// Copies `path` (a file or folder) to staging, then presents the
 /// system save-to-Files picker from `presenter`. The completion runs on
 /// the main queue: `exported` is YES only when the user picked a
 /// destination, `count` is how many items were staged for export.
-+ (void)exportPaths:(NSArray<NSString *> *)paths
++ (void)exportPath:(NSString *)path
                from:(UIViewController *)presenter
          completion:(nullable void (^)(BOOL exported, NSUInteger count))completion;
 

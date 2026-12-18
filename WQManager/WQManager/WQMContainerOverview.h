@@ -37,6 +37,17 @@ NS_ASSUME_NONNULL_BEGIN
 /// containers page and global search so both name the same owner.
 NSString *_Nullable WQMContainerMappedOwner(NSString *_Nullable identifier);
 
+/// The one name-inference rule both the containers page and global search
+/// use, so a group is never named for one app in one place and another (or
+/// nobody) in the other: the mapping table first (it wins even when that
+/// app is not installed, so a service-named group is not re-attributed to
+/// whichever installed bundle id happens to prefix it), then
+/// "group.<bundle id>" possibly with more after it, the longest matching
+/// known bundle id winning. Nil when neither names an owner. This is a
+/// suspicion from the name, never verified ownership.
+NSString *_Nullable WQMContainerSuspectedOwner(NSString *_Nullable identifier,
+                                               NSArray<NSString *> *_Nullable knownBundleIdentifiers);
+
 typedef NS_ENUM(NSInteger, WQMContainerKind) {
     WQMContainerKindApplication = 0,
     WQMContainerKindExtension,
@@ -151,14 +162,9 @@ typedef NS_ENUM(NSInteger, WQMContainerUnknownReason) {
 + (nullable instancetype)overviewWithDictionary:(NSDictionary<NSString *, id> *)dictionary;
 
 - (NSArray<WQMContainerEntry *> *)entriesOfKind:(WQMContainerKind)kind;
-- (NSArray<WQMContainerEntry *> *)entriesOfKind:(WQMContainerKind)kind
-                                      ownership:(WQMContainerOwnership)ownership;
-- (NSArray<WQMContainerEntry *> *)entriesWithIdentityConflict;
-- (NSArray<WQMContainerEntry *> *)entriesWithDuplicateIdentifier;
 /// Bytes of every entry of this kind, each container counted once. Suspected and
 /// unknown containers are included: the bytes exist regardless of ownership.
 - (unsigned long long)knownBytesOfKind:(WQMContainerKind)kind;
-- (NSUInteger)countOfKind:(WQMContainerKind)kind ownership:(WQMContainerOwnership)ownership;
 - (nullable WQMContainerEntry *)entryForPath:(NSString *)path;
 
 @end

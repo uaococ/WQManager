@@ -2,8 +2,8 @@
 //  WQMAuditFileDeleter.h
 //  WQManager
 //
-//  Moving audit/search files into the recycle bin, shared by Large Files
-//  and Find Files so both delete the same way.
+//  Moving search-result files into the recycle bin, used by the global
+//  file search so its deletes behave like the file browser's.
 //
 
 #import <UIKit/UIKit.h>
@@ -19,11 +19,10 @@ NS_ASSUME_NONNULL_BEGIN
                            presenter:(UIViewController *)presenter;
 
 /// Straight into the recycle bin, no confirmation dialog, like the file
-/// browser. Files can span apps and folders; they move group by group
-/// (one app, one folder per group), each group its own bin session.
+/// browser, in its own bin session.
 /// `completion` receives the absolute paths actually moved.
-- (void)deleteFiles:(NSArray<WQMAuditFile *> *)files
-         completion:(void (^_Nullable)(NSSet<NSString *> *removedPaths))completion;
+- (void)deleteFile:(WQMAuditFile *)file
+        completion:(void (^_Nullable)(NSSet<NSString *> *removedPaths))completion;
 
 @end
 

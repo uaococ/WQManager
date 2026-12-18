@@ -6,7 +6,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (UIColor *)canvasColor;
 + (UIColor *)surfaceColor;
-+ (UIColor *)raisedSurfaceColor;
 /// Fill of the white card at the top of a page; one step above the soft rows in dark.
 + (UIColor *)heroCardColor;
 + (UIColor *)textPrimaryColor;
@@ -34,7 +33,6 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)impactHaptic:(UIImpactFeedbackStyle)style;
 + (void)notifyHaptic:(UINotificationFeedbackType)type;
 /// tab 页滚动视图统一的底部留白，给 tab bar 让位。
-+ (UIEdgeInsets)tabContentInset;
 
 @end
 
@@ -81,8 +79,6 @@ FOUNDATION_EXPORT UIView *WQMMakeSymbolDisc(CGFloat diameter, UIColor *_Nullable
 /// up to `maximum`. Image, padding and insets are the caller's.
 FOUNDATION_EXPORT UIButtonConfiguration *WQMPillConfiguration(BOOL primary, NSString *title, CGFloat titleSize,
                                                               UIFontTextStyle style, CGFloat maximum);
-/// A plain pill on a grey page: the page's background with a hairline around it.
-FOUNDATION_EXPORT void WQMPillApplyOutline(UIButtonConfiguration *pill);
 
 #pragma mark - Motion
 

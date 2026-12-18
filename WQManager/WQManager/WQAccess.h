@@ -8,7 +8,6 @@
 //
 
 #import <Foundation/Foundation.h>
-#import "WQLaunchServices.h"
 #import "WQMPerf.h"
 #import <sys/stat.h>
 
@@ -50,24 +49,17 @@ void wq_drop_grant(NSString *path);
 /// wq_grant_release. Borrows are counted: wq_drop_grant does not release a
 /// borrowed grant and the grant limit never evicts one, so two pieces of work
 /// on the same container cannot take access away from each other. The grant is
-/// released when the last borrow ends. Release only after a YES.
+/// released when the last borrow ends. Release only after a YES. (Callers
+/// name the result `borrowed`: YES means this caller owes one release, not
+/// that the grant came from a cache.)
 BOOL wq_grant_acquire(NSString *path);
 void wq_grant_release(NSString *path);
-/// The number of open borrows of a path's grant (for tests and diagnostics).
-NSUInteger wq_grant_borrow_count(NSString *path);
 
 // Directory listing; asks for access when the plain call is refused.
 NSArray<NSString *> *_Nullable wq_list(NSString *dir, NSString *_Nullable *_Nullable errorText);
 
 // Reads a whole file (up to maxBytes; 0 = no limit).
 NSData *_Nullable wq_read(NSString *path, NSUInteger maxBytes, NSString *_Nullable *_Nullable errorText);
-
-// A file's identity, size and change timestamps, for optimistic concurrency.
-NSDictionary<NSString *, NSNumber *> *_Nullable wq_file_version(NSString *path);
-
-// Streams a regular file into a staged local path, then replaces the destination.
-// Same-file aliases are refused; failed streaming leaves the destination intact.
-BOOL wq_copy_to_local(NSString *path, NSString *dest, NSString *_Nullable *_Nullable errorText);
 
 // When Unix permissions (not the sandbox) keep this app out of `path`: an
 // explanation for the user; nil if the owner and mode allow it.
@@ -145,10 +137,19 @@ NSArray<NSDictionary<NSString *, id> *> *_Nullable wq_measure_children(
     WQMeasureBudget budget, WQMeasureResult *_Nullable result);
 
 // Deletes every item *inside* dir (dir itself stays). No backup — for caches.
-// Adds freed bytes to *freed. A missing dir counts as done; NO if dir cannot
+// Adds to *freed the allocated bytes (st_blocks based, as the size displays
+// count) of the non-directory entries actually removed; directories
+// themselves and entries that could not be removed add nothing, so *freed
+// is what this call removed, not the tree's logical size. A missing dir
+// counts as done; NO if dir cannot
 // be read or listed, ancestry contains links (except canonical /var), the target
 // changes, or some items could not be removed. Child links are not followed.
 BOOL wq_purge_contents(NSString *dir, unsigned long long *freed);
+// Same, leaving the named direct children of dir (and everything under
+// them) untouched: restoring a quick backup must not delete the current
+// Library/Caches that the backup deliberately left out.
+BOOL wq_purge_contents_excluding(NSString *dir, NSSet<NSString *> *_Nullable excludedNames,
+                                 unsigned long long *freed);
 // Cancellable variant for long cache cleans; returns NO when cancelled.
 BOOL wq_purge_contents_cancellable(NSString *dir, unsigned long long *freed,
                                    WQScanCancellation *_Nullable cancellation);
@@ -157,8 +158,6 @@ BOOL wq_purge_contents_cancellable(NSString *dir, unsigned long long *freed,
 // Each child is staged/flushed before installation; old children survive failed
 // copies. This is not an all-children transaction: callers still own tree rollback.
 // Either side may be another app's container. Returns NO if anything failed.
-BOOL wq_copy_contents(NSString *srcDir, NSString *dstDir, NSString *_Nullable *_Nullable errorText);
-
 BOOL wq_copy_contents_paced(NSString *srcDir, NSString *dstDir,
                             void (^ _Nullable consumeEntry)(void),
                             NSString *_Nullable *_Nullable errorText);
@@ -210,8 +209,6 @@ WQAppRunState wq_app_run_state(NSString *bundleID);
 // full scan and its end (finished = YES). Without these hooks no full scan runs.
 void wq_set_full_scan_ui(BOOL (*_Nullable confirm)(NSString *what, int64_t ids, double seconds),
                          void (*_Nullable progress)(int64_t done, int64_t total, BOOL finished));
-// Stops the running full scan (the scan window's Stop button).
-void wq_full_scan_stop(void);
 // Whether the last listing failed because a full scan wasn't confirmed.
 BOOL wq_full_scan_was_declined(void);
 void wq_set_container_list_provider(NSArray<NSString *> *_Nullable (*_Nullable provider)(NSString *_Nullable storeHint));

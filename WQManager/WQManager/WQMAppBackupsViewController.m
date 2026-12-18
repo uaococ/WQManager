@@ -1,7 +1,6 @@
 #import "WQMAppBackupsViewController.h"
 #import "WQMAppIconView.h"
 #import "WQMBackupActionsPresenter.h"
-#import "WQMBackupCapability.h"
 #import "WQMBackupStore.h"
 #import "WQMBackupTimelineView.h"
 #import "WQMFlowKit.h"

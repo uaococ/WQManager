@@ -2,21 +2,17 @@
 #import "WQMDirectoryChangesViewController.h"
 #import "WQMBackupQueueViewController.h"
 #import "WQMBackupSelectionViewController.h"
-#import "WQMFilesViewController.h"
 #import "WQMGlobalFileSearchViewController.h"
 #import "WQMContainersViewController.h"
 #import "WQMSystemGroupViewController.h"
-#import "WQMToolsViewController.h"
 #import "WQMAppsViewController.h"
 #import "WQMAppModel.h"
 #import "WQMAppScanner.h"
-#import "WQMAccessViewController.h"
 #import "WQMAppCache.h"
 #import "WQMScanHistory.h"
 #import "WQMOperationStore.h"
 #import "WQMDataRefresh.h"
 #import "WQMAppOverviewView.h"
-#import "WQMCleanerViewController.h"
 #import "WQMTrashViewController.h"
 #import "WQMAppIconService.h"
 #import "WQMAppActionsViewController.h"
@@ -30,6 +26,7 @@
 #import "WQMAlertPresenter.h"
 #import "WQMTheme.h"
 #import "WQAccess.h"
+#import "WQLaunchServices.h"
 #import "WQMDeviceStorage.h"
 #import "WQMAppRowCell.h"
 #import "WQMAppsSummaryView.h"
@@ -91,15 +88,9 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
     UISearchController *_searchController;
     /// Change of all measured app data since the last comparable scan; nil when there is none.
     NSNumber *_appDataDelta;
-    /// Totals of all measured app data over the recent scans, oldest first.
-    NSArray<NSNumber *> *_totalSamples;
-    /// How many backups there are, for Batch backup on the tools page.
-    NSUInteger _backupCount;
     BOOL _storageKnown;
     unsigned long long _storageTotal;
     unsigned long long _storageAvailable;
-    WQMAppModel *_growthApp;
-    long long _growthAmount;
     /// Bundle identifier → bytes gained since the last comparable scan (> 0 only).
     NSDictionary<NSString *, NSNumber *> *_growthByApp;
     NSUInteger _growthGeneration;
@@ -149,7 +140,6 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
     [_summaryView setStorage:(WQMStorageSplit){0} fractions:@[] status:WQML(@"PREPARING_SCAN", @"准备扫描")
                     scanning:YES stale:NO];
     [self refreshDeviceStorage];
-    [self refreshBackupSummary];
     UITapGestureRecognizer *dismissTap =
         [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismissKeyboard:)];
     dismissTap.cancelsTouchesInView = NO;
@@ -793,36 +783,16 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
     });
 }
 
-/// How many backups there are, for the tools page; read off the main thread.
-- (void)refreshBackupSummary
-{
-    __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSArray<WQMBackupRecord *> *backups = [WQMBackupStore allBackups];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            __strong typeof(weakSelf) self = weakSelf;
-            if (!self) return;
-            self->_backupCount = backups.count;
-        });
-    });
-}
-
 - (void)updateRecentGrowthForApps:(NSArray<WQMAppModel *> *)apps
 {
     NSUInteger generation = ++_growthGeneration;
     __weak typeof(self) weakSelf = self;
     // The serial queue orders this read after the completed scan has saved its history.
     dispatch_async(WQMIndexSaveQueue(), ^{
-        WQMAppModel *largest = nil;
-        long long highest = 0;
         NSMutableDictionary<NSString *, NSNumber *> *growth = [NSMutableDictionary new];
         for (WQMAppModel *app in apps) {
             NSNumber *change = [WQMScanHistory changeForApp:app];
             if (change.longLongValue > 0 && app.bundleIdentifier.length) growth[app.bundleIdentifier] = change;
-            if (change.longLongValue > highest) {
-                highest = change.longLongValue;
-                largest = app;
-            }
         }
         // All app data against the previous scan, when the two are comparable.
         NSArray<NSDictionary *> *totals = [WQMScanHistory totalSamples];
@@ -832,34 +802,15 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
             long long before = [totals[totals.count - 2][@"Bytes"] longLongValue];
             delta = @(now - before);
         }
-        // The recent run of comparable totals for the trend line.
-        NSMutableArray<NSNumber *> *trend = [NSMutableArray new];
-        for (NSDictionary *sample in totals.reverseObjectEnumerator) {
-            [trend insertObject:@([sample[@"Bytes"] longLongValue]) atIndex:0];
-            if (trend.count >= 8 || ![sample[@"ComparableToPrevious"] boolValue]) break;
-        }
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
             if (!self || generation != self->_growthGeneration) return;
-            self->_growthApp = largest;
-            self->_growthAmount = highest;
             self->_growthByApp = growth;
             self->_appDataDelta = delta;
-            self->_totalSamples = trend;
             [self updateSummary];
             [self reloadAppListForDataChange];
         });
     });
-}
-
-- (void)openRecentGrowth
-{
-    if (_growthApp) {
-        WQMDirectoryChangesViewController *detail = [[WQMDirectoryChangesViewController alloc] initWithApp:_growthApp];
-        [self.navigationController pushViewController:detail animated:YES];
-    } else {
-        [self showStorageChanges];
-    }
 }
 
 /// A small "应用" on the leading side, and search on the
@@ -957,11 +908,6 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
     return _visibleApps.count;
 }
 
-- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
-{
-    return nil;
-}
-
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
 {
     WQMAppRowCell *cell = [tableView dequeueReusableCellWithIdentifier:@"app"];
@@ -1017,7 +963,6 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
     [self dismissSearchKeyboard];
     [self installSheetBlur];
     WQMAppActionsViewController *actions = [[WQMAppActionsViewController alloc] initWithApp:app];
-    actions.growth = app.bundleIdentifier.length ? _growthByApp[app.bundleIdentifier].longLongValue : 0;
     actions.systemApp = WQMAppModelIsSystem(app);
     __weak typeof(self) weakSelf = self;
     actions.willDismissHandler = ^(id<UIViewControllerTransitionCoordinator> coordinator) {
@@ -1070,30 +1015,6 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
 - (void)showStorageChanges
 {
     [self.navigationController pushViewController:[[WQMStorageChangesViewController alloc] initWithApps:_apps] animated:YES];
-}
-
-/// "全部" beside the Tools title: every tool on its own page.
-- (void)showAllTools
-{
-    __weak typeof(self) weakSelf = self;
-    NSString *grown = _growthApp && _growthAmount > 0 ? (_growthApp.displayName ?: _growthApp.bundleIdentifier) : nil;
-    WQMToolsViewController *tools = [[WQMToolsViewController alloc] initWithChange:_appDataDelta
-                                                                           samples:_totalSamples ?: @[]
-                                                                        growthName:grown
-                                                                      growthAmount:_growthAmount
-                                                                       backupCount:_backupCount
-                                                                           handler:^(WQMTool tool) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        switch (tool) {
-            case WQMToolRecentGrowth: [self openRecentGrowth]; break;
-            case WQMToolStorageChanges: [self showStorageChanges]; break;
-            case WQMToolSearchFiles: [self showGlobalSearch]; break;
-            case WQMToolBatchBackup: [self showBackupQueue]; break;
-            case WQMToolSharedData: [self showContainers]; break;
-        }
-    }];
-    [self.navigationController pushViewController:tools animated:YES];
 }
 
 - (void)showBackupQueue
@@ -1252,8 +1173,7 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
 - (void)beginRestoreConfirmationForBackup:(WQMBackupRecord *)backup app:(WQMAppModel *)app
 {
     // 确认流程与备份页共用同一个 presenter，避免两个入口的文案和顺序漂移。
-    _restorePresenter = [[WQMRestoreConfirmationPresenter alloc]
-        initWithNavigationController:self.navigationController];
+    _restorePresenter = [WQMRestoreConfirmationPresenter new];
     __weak typeof(self) weakSelf = self;
     [_restorePresenter beginForBackup:backup app:app completion:^(BOOL restored) {
         __strong typeof(weakSelf) self = weakSelf;
@@ -1268,9 +1188,6 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
     // Closing the app, starting the backup, progress and the result, in one sheet.
     WQMBackupFlowViewController *flow = [[WQMBackupFlowViewController alloc] initWithApp:app scope:scope];
     __weak typeof(self) weakSelf = self;
-    flow.finishHandler = ^(WQMBackupRecord *backup) {
-        if (backup) [weakSelf refreshBackupSummary];
-    };
     flow.viewBackupHandler = ^(WQMBackupRecord *backup) {
         __strong typeof(weakSelf) self = weakSelf;
         if (!self) return;

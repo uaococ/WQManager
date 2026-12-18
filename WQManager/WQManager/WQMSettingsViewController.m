@@ -344,7 +344,12 @@ typedef NS_ENUM(NSInteger, WQMSettingsSection) {
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
     trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
 {
-    if (indexPath.row == 0) return nil;
+    if (indexPath.row == 0 ||
+        indexPath.row > (NSInteger)_urls.count) return nil;
+    // Capture the URL itself, not the row: the list may change between the
+    // swipe being shown and the handler running, and deleting by the old
+    // index could remove the wrong source or run past the end.
+    NSString *urlString = _urls[(NSUInteger)indexPath.row - 1];
     __weak typeof(self) weakSelf = self;
     UIContextualAction *delete = [UIContextualAction
         contextualActionWithStyle:UIContextualActionStyleDestructive
@@ -353,11 +358,19 @@ typedef NS_ENUM(NSInteger, WQMSettingsSection) {
                                     __unused UIView *sourceView,
                                     void (^completion)(BOOL)) {
         typeof(self) strongSelf = weakSelf;
-        [strongSelf->_urls removeObjectAtIndex:(NSUInteger)indexPath.row - 1];
-        [strongSelf save];
+        NSUInteger index = [strongSelf->_urls indexOfObject:urlString];
+        if (index != NSNotFound) {
+            [strongSelf->_urls removeObjectAtIndex:index];
+            [strongSelf save];
+        }
         completion(YES);
     }];
-    return [UISwipeActionsConfiguration configurationWithActions:@[delete]];
+    UISwipeActionsConfiguration *configuration =
+        [UISwipeActionsConfiguration configurationWithActions:@[delete]];
+    // No full swipe: deleting a source also drops its cached icons, so it
+    // takes the deliberate tap on 删除, not one long swipe.
+    configuration.performsFirstActionWithFullSwipe = NO;
+    return configuration;
 }
 
 - (UIContextMenuConfiguration *)tableView:(UITableView *)tableView

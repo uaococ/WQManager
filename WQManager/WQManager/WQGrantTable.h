@@ -32,7 +32,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)drop:(NSString *)key;
 
 - (BOOL)holds:(NSString *)key;
-- (NSUInteger)borrowsForKey:(NSString *)key;
 @property (nonatomic, readonly) NSUInteger count;
 
 @end

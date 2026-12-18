@@ -322,9 +322,4 @@ static inline int WQCreateDirectoriesNoLinksMode(NSString *path, mode_t mode)
     return result;
 }
 
-static inline int WQCreateDirectoriesNoLinks(NSString *path)
-{
-    return WQCreateDirectoriesNoLinksMode(path, 0700);
-}
-
 #endif

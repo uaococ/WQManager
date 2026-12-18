@@ -5,7 +5,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /// The one confirmation before a clean: the apps, the amount, what is lost,
-/// and a button to tap. No second confirmation (Tina 2026-12-15).
+/// and a button to tap. No second confirmation (ucoooa 2026-12-15).
 @interface WQMCleanConfirmViewController : UIViewController
 - (instancetype)initWithItems:(NSArray<WQMCleanItem *> *)items NS_DESIGNATED_INITIALIZER;
 - (instancetype)initWithNibName:(nullable NSString *)nibNameOrNil bundle:(nullable NSBundle *)nibBundleOrNil NS_UNAVAILABLE;
