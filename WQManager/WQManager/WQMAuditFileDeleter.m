@@ -7,7 +7,6 @@
 #import "WQMAppModel.h"
 #import "WQMFileAudit.h"
 #import "WQMAlertPresenter.h"
-#import "WQMAppClosedPrompt.h"
 #import "WQMFileOperationMenu.h"
 #import "WQMLanguageManager.h"
 #import "WQMLongOperationBanner.h"
@@ -48,7 +47,6 @@
     _removedPaths = [NSMutableSet new];
     NSMutableDictionary<NSString *, NSMutableDictionary *> *byKey = [NSMutableDictionary new];
     NSMutableArray<NSMutableDictionary *> *groups = [NSMutableArray new];
-    NSMutableDictionary<NSString *, NSString *> *appNames = [NSMutableDictionary new];
     for (WQMAuditFile *file in files) {
         NSString *parent = file.absolutePath.stringByDeletingLastPathComponent;
         if (!parent.length) continue;
@@ -69,22 +67,14 @@
             [groups addObject:group];
         }
         [group[@"files"] addObject:file];
-        // Only a real app can be asked to close; a shared container with no
-        // known owner has no app to name.
-        if (_appsByBundle[file.bundleIdentifier]) {
-            appNames[file.bundleIdentifier] = file.appName ?: file.bundleIdentifier;
-        }
     }
     if (!groups.count) return;
     _deleteTotal = files.count;
     _deleteRemoved = 0;
     _deleteOutcomes = [NSMutableArray new];
-    __weak typeof(self) weakSelf = self;
-    // One app-closed confirmation for the whole deletion.
-    [WQMAppClosedPrompt confirmClosedForContainerApps:appNames
-                                              proceed:^(BOOL confirmedClosed) {
-        [weakSelf moveDeleteGroups:groups index:0 appsConfirmedClosed:confirmedClosed];
-    } cancel:nil];
+    // No app-closed prompt: unknown run state counts as confirmed closed.
+    // An app seen running still stops the move in the mover itself.
+    [self moveDeleteGroups:groups index:0 appsConfirmedClosed:YES];
 }
 
 /// The container exactly as the scan recorded it. Nil when its identity was
