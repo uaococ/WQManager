@@ -141,7 +141,7 @@ static const CGFloat kWQMStackRing = 4;
     self = [super initWithFrame:frame];
     if (!self) return nil;
     self.backgroundColor = WQMBatchCardColor();
-    self.layer.cornerRadius = 20;
+    self.layer.cornerRadius = WQMTheme.mediumRadius;
     self.layer.cornerCurve = kCACornerCurveContinuous;
     NSMutableArray *values = [NSMutableArray new], *captions = [NSMutableArray new], *columns = [NSMutableArray new];
     for (NSUInteger index = 0; index < 3; index++) {
@@ -235,6 +235,19 @@ static const CGFloat kWQMStackRing = 4;
     _cardBottom.constant = bottom ? -14 : 0;
 }
 
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView, _card]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
+}
+
 @end
 
 @implementation WQMBatchGroupHeaderCell {
@@ -264,6 +277,19 @@ static const CGFloat kWQMStackRing = 4;
 {
     _title.text = title;
     _title.textColor = alert ? UIColor.systemRedColor : UIColor.secondaryLabelColor;
+}
+
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
 }
 
 @end
@@ -345,7 +371,7 @@ static const CGFloat kWQMStackRing = 4;
     _whyLabel.translatesAutoresizingMaskIntoConstraints = NO;
     _why = [UIView new];
     _why.backgroundColor = [UIColor.systemRedColor colorWithAlphaComponent:0.09];
-    _why.layer.cornerRadius = 14;
+    _why.layer.cornerRadius = WQMTheme.smallRadius;
     _why.layer.cornerCurve = kCACornerCurveContinuous;
     [_why addSubview:_whyLabel];
     [NSLayoutConstraint activateConstraints:@[
@@ -472,6 +498,20 @@ static double WQMBatchFraction(NSString *message)
     } else {
         self.accessibilityCustomActions = nil;
     }
+}
+
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
+    self.accessibilityCustomActions = nil;
 }
 
 @end

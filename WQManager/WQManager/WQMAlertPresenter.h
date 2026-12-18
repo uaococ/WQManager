@@ -13,6 +13,12 @@ NS_ASSUME_NONNULL_BEGIN
                    completion:(nullable void (^)(void))completion;
 + (void)presentAlertWithTitle:(nullable NSString *)title
                       message:(nullable NSString *)message;
+/// The one-button message alert every screen used to build for itself,
+/// presented from `presenter` (nil presents nothing, as the copies did).
+/// Safe to call from any thread; presentation hops to the main queue.
++ (void)presentMessageWithTitle:(nullable NSString *)title
+                           body:(nullable NSString *)body
+                      presenter:(nullable UIViewController *)presenter;
 /// A small capsule at the top of the screen that fades away on its own,
 /// for done-and-dusted feedback like "已移入回收站" instead of a dialog.
 + (void)showToast:(NSString *)message;

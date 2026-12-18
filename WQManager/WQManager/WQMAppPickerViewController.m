@@ -184,6 +184,19 @@ static const CGFloat kWQMPickerIconSide = 44;
     self.accessibilityValue = app.bundleIdentifier;
 }
 
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
+}
+
 @end
 
 #pragma mark - Page

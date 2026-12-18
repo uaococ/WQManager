@@ -44,7 +44,10 @@ typedef NS_ENUM(NSInteger, WQMFileConflictPolicy) {
 /// Returns the number of items that landed; *skipped counts conflict-skips and
 /// no-ops, *errorText the first failure. A move removes the source only after
 /// its copy is in place (or renames in place when that is possible), so a
-/// failure never loses the source.
+/// failure never loses the source. An item whose copy landed but whose
+/// source (move) or replaced predecessor could not be removed counts as
+/// landed and still sets *errorText: it is a partial success, and treating
+/// it as a failure would make a retry duplicate it.
 + (NSUInteger)transferPaths:(NSArray<NSString *> *)paths
                 toDirectory:(NSString *)destinationDirectory
                        move:(BOOL)move

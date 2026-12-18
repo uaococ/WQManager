@@ -815,7 +815,7 @@ typedef NS_ENUM(NSInteger, WQMCleanStage) {
         if ([WQMFileOperationMenu writeRefusedForPath:path]) writable = NO;
     }
     __weak typeof(self) weakSelf = self;
-    return [UIContextMenuConfiguration configurationWithIdentifier:nil
+    return [UIContextMenuConfiguration configurationWithIdentifier:indexPath
                                                     previewProvider:nil
                                                      actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
         // A rename moves a cache place, so the list has to be rescanned
@@ -827,6 +827,28 @@ typedef NS_ENUM(NSInteger, WQMCleanStage) {
                                                                     presenter:weakSelf
                                                                       refresh:^{ [weakSelf scan]; }]];
     }];
+}
+
+- (nullable UITargetedPreview *)tableView:(UITableView *)tableView
+    previewForHighlightingContextMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
+{
+    return [self cardPreviewForConfiguration:configuration inTableView:tableView];
+}
+
+- (nullable UITargetedPreview *)tableView:(UITableView *)tableView
+    previewForDismissingContextMenuWithConfiguration:(UIContextMenuConfiguration *)configuration
+{
+    return [self cardPreviewForConfiguration:configuration inTableView:tableView];
+}
+
+- (nullable UITargetedPreview *)cardPreviewForConfiguration:(UIContextMenuConfiguration *)configuration
+                                               inTableView:(UITableView *)tableView
+{
+    id identifier = configuration.identifier;
+    NSIndexPath *indexPath = [identifier isKindOfClass:NSIndexPath.class] ? identifier : nil;
+    UITableViewCell *cell = indexPath ? [tableView cellForRowAtIndexPath:indexPath] : nil;
+    if (![cell isKindOfClass:WQMCleanerRowCell.class]) return nil;
+    return [(WQMCleanerRowCell *)cell targetedCardPreview];
 }
 
 #pragma mark Clean

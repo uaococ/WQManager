@@ -230,6 +230,19 @@ static BOOL WQMBatchJobFinished(WQMBackupJob *job)
     if (self.tileTapped) self.tileTapped(tile);
 }
 
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
+}
+
 @end
 
 #pragma mark - Controller
@@ -448,7 +461,7 @@ static BOOL WQMBatchJobFinished(WQMBackupJob *job)
 {
     UIView *notice = [UIView new];
     notice.backgroundColor = WQMSoftFillColor();
-    notice.layer.cornerRadius = 20;
+    notice.layer.cornerRadius = WQMTheme.mediumRadius;
     notice.layer.cornerCurve = kCACornerCurveContinuous;
     UILabel *label = WQMMakeLabel(WQMScaledFont(14, UIFontWeightSemibold, UIFontTextStyleSubheadline, 24), UIColor.labelColor, 0);
     UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
@@ -949,7 +962,7 @@ static BOOL WQMBatchJobFinished(WQMBackupJob *job)
 - (void)buildDock
 {
     _dock = [[UIVisualEffectView alloc] initWithEffect:[UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular]];
-    _dock.layer.cornerRadius = 28;
+    _dock.layer.cornerRadius = WQMTheme.largeRadius;
     _dock.layer.cornerCurve = kCACornerCurveContinuous;
     _dock.clipsToBounds = YES;
     _dock.layer.zPosition = 1000;

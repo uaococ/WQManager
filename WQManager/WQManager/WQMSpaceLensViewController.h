@@ -3,7 +3,8 @@
 //  WQManager
 //
 //  File browser: browse an app's data container as a folder list, one
-//  level at a time.
+//  level at a time. (Historical class name: the Space Lens bubble map
+//  is gone; this is the plain folder list everywhere it appears.)
 //
 
 #import <UIKit/UIKit.h>

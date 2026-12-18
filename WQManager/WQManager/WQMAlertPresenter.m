@@ -38,6 +38,10 @@
 
 + (UIViewController *)topViewController
 {
+    // UIKit state is main-thread only; off the main thread there is no
+    // honest answer, so say so instead of reading it racily. Callers that
+    // present go through the hopping entry points below.
+    if (!NSThread.isMainThread) return nil;
     UIWindow *window = [self applicationWindow];
     if (!window.rootViewController) return nil;
     return [self deepestViewController:window.rootViewController];
@@ -47,6 +51,12 @@
                      animated:(BOOL)animated
                    completion:(void (^)(void))completion
 {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self presentViewController:viewController animated:animated completion:completion];
+        });
+        return;
+    }
     UIViewController *top = [self topViewController];
     if (!top || !top.view.window) {
         top = [self applicationWindow].rootViewController;
@@ -63,6 +73,12 @@
 
 + (void)presentAlertWithTitle:(NSString *)title message:(NSString *)message
 {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self presentAlertWithTitle:title message:message];
+        });
+        return;
+    }
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
                                                                    message:message
                                                             preferredStyle:UIAlertControllerStyleAlert];
@@ -70,9 +86,32 @@
     [self presentViewController:alert animated:YES completion:nil];
 }
 
++ (void)presentMessageWithTitle:(NSString *)title
+                           body:(NSString *)body
+                      presenter:(UIViewController *)presenter
+{
+    if (!presenter) return;
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self presentMessageWithTitle:title body:body presenter:presenter];
+        });
+        return;
+    }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+                                                                  message:body
+                                                           preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:WQML(@"OK", @"确定")
+                                              style:UIAlertActionStyleDefault handler:nil]];
+    [presenter presentViewController:alert animated:YES completion:nil];
+}
+
 
 + (void)showToast:(NSString *)message
 {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self showToast:message]; });
+        return;
+    }
     UIWindow *window = [self applicationWindow];
     if (!window || !message.length) return;
     for (UIView *old in window.subviews) {
@@ -102,6 +141,9 @@
     label.translatesAutoresizingMaskIntoConstraints = NO;
     [capsule addSubview:label];
     [window addSubview:capsule];
+    // VoiceOver does not read a transient capsule on its own; announce the
+    // same words sighted users see ("已移入回收站" and the like).
+    UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message);
     UILayoutGuide *guide = window.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
         [label.topAnchor constraintEqualToAnchor:capsule.topAnchor constant:9],

@@ -11,6 +11,7 @@ static NSString *const kWQMBackupManifestName = @"manifest.plist";
 static NSString *const kWQMBackupVerificationDirectoryName = @".verification";
 static NSString *const kWQMBackupVerifiedAtKey = @"VerifiedAt";
 static NSString *const kWQMBackupVerificationFailedAtKey = @"FailedAt";
+static NSString *const kWQMBackupVerificationFingerprintKey = @"ManifestFingerprint";
 
 static NSArray<NSString *> *WQMCanonicalParts(NSArray<NSString *> *parts)
 {
@@ -276,6 +277,24 @@ static NSArray<NSString *> *WQMCanonicalParts(NSArray<NSString *> *parts)
             entry.protectedBackup = protectedBackup;
             [WQMBackupRegistry registerEntry:entry];
         }
+        // Note/protected are manifest metadata: the verified content did
+        // not change, so carry the verification binding over to the new
+        // manifest digest instead of silently dropping the state.
+        NSString *oldDigest = [WQMBackupRegistry contentDigestOfFingerprint:backup.manifestFingerprint];
+        NSString *newDigest = saved
+            ? [WQMBackupRegistry contentDigestOfFingerprint:saved.manifestFingerprint] : nil;
+        if (oldDigest.length && newDigest.length && ![oldDigest isEqualToString:newDigest]) {
+            NSString *verificationPath = [self wqm_verificationPathForBackupPath:path];
+            NSMutableDictionary *state = verificationPath
+                ? [[NSDictionary dictionaryWithContentsOfFile:verificationPath] mutableCopy] : nil;
+            if ([state[kWQMBackupVerificationFingerprintKey] isEqualToString:oldDigest]) {
+                state[kWQMBackupVerificationFingerprintKey] = newDigest;
+                NSData *stateData = [NSPropertyListSerialization
+                    dataWithPropertyList:state format:NSPropertyListBinaryFormat_v1_0
+                                 options:0 error:nil];
+                [stateData writeToFile:verificationPath options:NSDataWritingAtomic error:nil];
+            }
+        }
         [[NSNotificationCenter defaultCenter] postNotificationName:WQMBackupStoreDidChangeNotification object:nil];
         return YES;
     }
@@ -324,12 +343,35 @@ static NSArray<NSString *> *WQMCanonicalParts(NSArray<NSString *> *parts)
             [components[1] stringByAppendingPathExtension:@"plist"]];
 }
 
+/// The manifest content digest a verification state is bound to, or nil
+/// when the manifest cannot be fingerprinted.
++ (nullable NSString *)wqm_manifestDigestForBackupPath:(NSString *)path
+{
+    NSString *manifestPath = [path stringByAppendingPathComponent:kWQMBackupManifestName];
+    return [WQMBackupRegistry contentDigestOfFingerprint:
+            WQAppsSupportFileFingerprint(manifestPath)];
+}
+
+/// A stored verification state only speaks for the manifest it was
+/// recorded against: the same path holding a different backup (deleted
+/// and re-created, replaced by an import) must not inherit the old
+/// pass/fail. States recorded before the binding existed carry no
+/// fingerprint and are treated as unverified.
++ (BOOL)wqm_verificationState:(NSDictionary *)plist matchesBackupPath:(NSString *)path
+{
+    NSString *bound = plist[kWQMBackupVerificationFingerprintKey];
+    if (![bound isKindOfClass:NSString.class] || !bound.length) return NO;
+    NSString *current = [self wqm_manifestDigestForBackupPath:path];
+    return current.length && [bound isEqualToString:current];
+}
+
 + (nullable NSDate *)contentVerifiedAtForPath:(NSString *)path
 {
     NSString *verificationPath = [self wqm_verificationPathForBackupPath:path];
     if (!verificationPath) return nil;
     NSDictionary *plist = [NSDictionary dictionaryWithContentsOfFile:verificationPath];
     if (![plist isKindOfClass:NSDictionary.class]) return nil;
+    if (![self wqm_verificationState:plist matchesBackupPath:path]) return nil;
     if ([plist[kWQMBackupVerificationFailedAtKey] isKindOfClass:NSDate.class]) return nil;
     id value = plist[kWQMBackupVerifiedAtKey];
     // 只信 NSDate：手工改过的 plist 可能存字符串或数字，按「未校验」处理。
@@ -346,6 +388,8 @@ static NSArray<NSString *> *WQMCanonicalParts(NSArray<NSString *> *parts)
     NSString *verificationPath = [self wqm_verificationPathForBackupPath:path];
     if (!verificationPath) return nil;
     NSDictionary *plist = [NSDictionary dictionaryWithContentsOfFile:verificationPath];
+    if (![plist isKindOfClass:NSDictionary.class]) return nil;
+    if (![self wqm_verificationState:plist matchesBackupPath:path]) return nil;
     id value = plist[kWQMBackupVerificationFailedAtKey];
     return [value isKindOfClass:NSDate.class] ? value : nil;
 }
@@ -375,8 +419,15 @@ static NSArray<NSString *> *WQMCanonicalParts(NSArray<NSString *> *parts)
                                      withIntermediateDirectories:YES attributes:nil error:error]) {
             return NO;
         }
+        NSString *digest = [self wqm_manifestDigestForBackupPath:path];
+        if (!digest.length) {
+            if (error) *error = [NSError errorWithDomain:@"WQMBackupStore" code:5 userInfo:@{
+                NSLocalizedDescriptionKey: WQML(@"BACKUP_VERIFY_MANIFEST_UNREADABLE", @"备份清单无法读取，无法记录校验时间。") }];
+            return NO;
+        }
         NSMutableDictionary *state = [[NSDictionary dictionaryWithContentsOfFile:verificationPath] mutableCopy]
             ?: [NSMutableDictionary new];
+        state[kWQMBackupVerificationFingerprintKey] = digest;
         if (passed) {
             state[kWQMBackupVerifiedAtKey] = NSDate.date;
             [state removeObjectForKey:kWQMBackupVerificationFailedAtKey];

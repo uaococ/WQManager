@@ -18,11 +18,12 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)writeRefusedForPath:(NSString *)path;
 
 /// Copy always; Cut only when allowCut (the caller knows the source may be
-/// written); Rename only for a single path when allowRename. `refresh` runs
-/// after a rename lands so the list can reload; it may be nil. When
-/// `noAccess` (the caller's stored mark: the item cannot be read) every
-/// action is shown disabled instead of being left out, so the menu still
-/// says what would be there with access.
+/// written); Rename only for a single path when allowRename; copy-path
+/// last. `refresh` runs after a rename lands so the list can reload; it
+/// may be nil. When `noAccess` (the caller's stored mark: the item cannot
+/// be read) every action that would read or write it is shown disabled
+/// instead of being left out, so the menu still says what would be there
+/// with access; copying the path stays enabled, as in the file browser.
 + (NSArray<UIAction *> *)actionsForPaths:(NSArray<NSString *> *)paths
                                 allowCut:(BOOL)allowCut
                              allowRename:(BOOL)allowRename

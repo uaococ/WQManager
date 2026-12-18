@@ -30,15 +30,12 @@ to provide, and where the sharp edges are.
 ```
 ┌────────────────────────────────────────────────────────────────┐
 │ UI       WQMAppsViewController  WQMCleanerViewController       │
-│          WQMBackupsViewController  WQMHistoryViewController    │
-│          WQMSettingsViewController  WQMCreditsViewController   │
-│          WQMSpaceLensViewController                            │
+│          WQMBackupsViewController  WQMSettingsViewController   │
+│          WQMSpaceLensViewController (the file browser)         │
 │          WQMStorageChangesViewController                       │
 │          WQMDirectoryChangesViewController                     │
-│          WQMFileAuditViewController                            │
 │          WQMGlobalFileSearchViewController                     │
-│          WQMExportCenterViewController                         │
-│          WQMDuplicateGroupViewController                       │
+│          WQMContainersViewController                           │
 │          WQMFilePreviewViewController  WQMTrashViewController  │
 ├────────────────────────────────────────────────────────────────┤
 │ Services WQMAppScanner  WQMAppIconService  WQMBackupService    │
@@ -154,11 +151,12 @@ that other apps sharing the group lose access to the moved items immediately.
 A move can fail even when the container is readable, and a partial move is
 reported as a failure with the number of items left in place.
 
-Selection and long-press actions use the same confirmation flow. Moving a
-single file requires scope confirmation. Folders and batches also require a
-typed confirmation. Successful moves record the source folder in the bin
-manifest and appear in History. Individual items can be restored from
-Settings › Space Lens Bin if the original destination is accessible and free.
+There is no multi-select: swipe and long-press act on one item at a time and
+move it straight to the recycle bin, with a toast saying so; there is no
+confirmation prompt, and no "cannot confirm the app is closed" prompt either
+(an app confirmed running is still refused). Successful moves record the
+source folder in the bin manifest. Individual items can be restored from the
+recycle bin in Settings if the original destination is accessible and free.
 
 ### Storage trends
 
@@ -329,7 +327,7 @@ use the entire scan. With a capped directory index, only folders whose values
 are known on both sides contribute to folder deltas. The results show up to 500
 changed folders by magnitude and up to 200 added, removed or resized files per
 category when both file indexes are complete. The "Folders" action opens the
-screen from the app's storage detail. Result rows link into Space Lens.
+screen from the app's storage detail. Result rows link into the file browser.
 
 New directory readers use the long-operation gate so they do not release a
 container token during a conflicting mutation. `WQMBackupQueue` is main-thread
@@ -410,7 +408,7 @@ housekeeping removes stale tool-owned workspaces after interrupted processes.
 | Module | Role |
 |---|---|
 | `WQMBackupRegistry` | Where each backup came from (local, safety, imported, legacy) and its fingerprint; only a registered safety backup may be rolled back to. |
-| `WQMBackupStorage`, `WQMStorageMigration` | The library outside `Documents`, the Files and system-backup switches, file protection classes, the move from 0.7.0. |
+| `WQMBackupStorage` | The library in the app's own folder, outside `Documents`; file protection classes. |
 
 The library holds backups under `<bundle ID>/<timestamp>`. Backups left in the
 old encrypted format under `_encrypted/<BackupID>` are listed as an
@@ -584,9 +582,9 @@ measurements. `WQM_PERF_BEGIN` / `WQM_PERF_END` time one stretch;
 `WQM_PERF_ITEM` / `WQM_PERF_FLUSH` collect one timing per app and write the
 total, the summed time and the five slowest apps once. It covers the Apps scan
 (container list, names, the quick pass and the deferred pass), every source of
-the container list, each Launch Services read and parse, the cleaner scan, Large
-Files, Find Files, the action panel, the container overview and every Space Lens
-level. Lines go to stderr as `[WQ] perf …` and to `Documents/perf-latest.log`,
+the container list, each Launch Services read and parse, the cleaner scan, the
+global file search, the action panel, the container overview and every file
+browser level. Lines go to stderr as `[WQ] perf …` and to `Documents/perf-latest.log`,
 which each launch starts afresh.
 
 It is compiled into Debug builds and into builds made with `WQM_PERF=1`; in a
@@ -611,9 +609,9 @@ closed, and a clean it started still runs to the end.
 Before deletion the service re-checks container identity, then walks the tree
 without following symlinks and deletes regular files and directories bottom-up.
 
-The confirmation flow is two-stage by default: range confirmation, then a typed
-confirmation. The second stage can be disabled in Settings
-(`WQMCleanDoubleConfirmEnabled`, default on).
+The confirmation sheet lists the apps, the amount and the risks, and cleaning
+starts only after the button is held for one second. There is no setting to
+change that.
 
 ## Icons
 
@@ -663,38 +661,28 @@ can include or exclude `Library/Caches` and `tmp`. A scan is always tied to a
 short-lived container grant; the grant is dropped after the catalog is built.
 
 `WQMFileAudit` turns catalogs into `WQMAuditFile` snapshots and provides the
-shared pure helpers: large-file ranking, duplicate size buckets, SHA-256
-confirmation and the search predicate/sort used by global search. Duplicate
-groups are keyed by bundle identifier and content digest, so an identical file
-in another app is never presented as a replacement. The cleanup screen requires
-at least one unselected copy per app and moves files through `WQMTrashStore`.
+shared pure helpers: the search predicate and the size sort used by global
+search. (The large-file and duplicate-audit screens that once used it are
+deleted.)
 
-Global search scans apps serially on a utility queue and streams each app's
-results to the main table. Filtering/sorting runs on the accumulated snapshot
-only, with a 300-row display cap; there is no persistent cross-app index.
+Global search scans app containers and App Group shared containers
+concurrently and streams results to the main table as they arrive, largest
+first. There is no multi-select: tapping a result opens its containing folder,
+swiping deletes it into the recycle bin, and long-press offers the file
+operations. There is no persistent cross-app index.
 
-Export uses a staging tree named `WQMDataExport-<timestamp>`. Every selected
-file is checked against its catalog identity before copying, the free-space
-guard keeps 256 MiB headroom, and the result is offered through the share sheet
-or `UIDocumentPickerViewController`. Operation history is updated only when the
-destination completes or the user cancels; `WQMHousekeeping` removes abandoned
-staging trees.
+Exporting one item stages a copy in the app's own sandbox first, because the
+share sheet cannot read another app's container; the staged copy is removed
+when sharing finishes, and `WQMHousekeeping` removes abandoned staging.
 
-## Operation history
+## Operation records
 
-`WQMOperationStore` persists an array in `Operations.plist` inside the app
-container. Each record has kind, status, app name, bundle ID, byte count,
-timestamps, backup path and an optional error message. The history UI groups
-records by day and kind; a group of two or more collapses into one card with a
-count, total and latest time. A record still marked Running when the store is
-loaded from disk is converted to Interrupted with a finish time and an
-explanatory message, so a crash or force-quit never leaves a permanent spinner
-in history.
-
-`WQMOperationWritesContainer` is the single list of kinds that change what a
-container holds (restore, rollback, recovery, clean cache, delete files,
-restore from the bin). Adding a new write kind without updating that function
-is the way the stale-size bug comes back.
+Despite the name, `WQMOperationStore` stores nothing: there is no history list
+and no `Operations.plist` (the history screen is deleted). Recording an
+operation mints a `WQMOperationRecord` (kind, status, app name, bundle ID, byte
+count, timestamps, backup path, optional error) and posts it on
+`WQMOperationStoreDidChangeNotification` so other screens can refresh; the
+record itself is then discarded.
 
 ## Cross-screen refresh
 
@@ -724,19 +712,10 @@ they were instead of being pushed down by a full-width card. The tiles are
 routes (`WQMAppPanelRoute`), not new features: growth opens the directory
 changes screen, backups filters the backups tab by bundle ID, cache pushes the
 cleaner already focused on that app, and the fourth tile is the bin when it has
-content or the data size (space lens) when it does not.
+content or the data size (file browser) when it does not.
 `WQMAppPanelSummaryLoader` fills the card in two passes: the cheap plist data
 first, then a budgeted `wq_measure_tree` walk for `Library/Caches` and `tmp`, so
 opening the panel never blocks on a full cache scan.
-
-## Record detail
-
-`WQMHistoryDetailViewController` replaces the old text alert. It renders status,
-summary, locations and then a "what you can do next" card whose actions are
-derived by the pure function `WQMHistoryDetailActionsForRecord(record,
-backupAvailable, safetyBackupAvailable)`. A backup that has since been deleted
-reports「备份已删除」instead of offering a dead entry, and a full disk error
-surfaces the access-capability entry.
 
 ## Next-step prompts
 
@@ -744,7 +723,7 @@ surfaces the access-capability entry.
 one primary action plus at most one secondary, so a success dialog never
 becomes a second navigation problem. Backup success offers the restore
 workbench with that backup pre-selected; import success opens the workbench;
-restore success points at the record and the app; a cache clean returns to the
+restore success points at the app; a cache clean returns to the
 app it came from; files moved to the bin offer the bin and state that the space
 is still occupied until it is emptied.
 
@@ -773,15 +752,13 @@ read, so the views that set one register for appearance changes and set it again
   which it holds a sandbox extension.
 - The share extension validates package structure and hashes before handing a
   package to the main app.
-- Every destructive operation goes through two confirmations in order:
-  `WQMTwoStepConfirmation` (deleting a backup, clearing the history, repairing an
-  interrupted restore, Space Lens deletion, moving shared-container items to the
-  recycle bin, restore). It holds a `WQMConfirmationGate`, so the operation runs
-  only after the scope alert and the final alert were both passed; a final alert
-  that asks for a typed word runs nothing when the word does not match.
+- Destructive operations confirm in proportion to what they destroy:
+  `WQMConfirmationGate` guards the flows that need an explicit scope/final
+  confirmation (deleting a backup, repairing an interrupted restore, restore),
+  the cache cleaner requires holding its button, and single-item file deletes
+  go straight to the recycle bin where they stay restorable.
 - Shared-container writes need a readable container and a verified write, not
-  ownership: the confirmation states which other apps may lose access, and the
-  move goes to the recycle bin so it stays restorable.
+  ownership; deletes move to the recycle bin so they stay restorable.
 - The two network features are inbound-facing and deliberately small: one
   listener on the Wi-Fi interface with a random per-session path, a 15-minute
   lifetime, a `GET`/`HEAD`-only protocol, and a 3-connection cap; a receiver that

@@ -58,6 +58,20 @@ static const CGFloat WQMPathBarButtonGap = 12;
     return self;
 }
 
+/// The copy button is drawn small (20pt wide, icon-sized tall) to sit
+/// quietly at the path's end; its touch target is the full 44pt square
+/// around it, without moving anything on screen.
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
+{
+    if (!_copyButton.hidden && _copyButton.userInteractionEnabled) {
+        CGRect target = CGRectInset(_copyButton.frame,
+                                    -MAX(0, (44 - CGRectGetWidth(_copyButton.frame)) / 2),
+                                    -MAX(0, (44 - CGRectGetHeight(_copyButton.frame)) / 2));
+        if (CGRectContainsPoint(target, point)) return _copyButton;
+    }
+    return [super hitTest:point withEvent:event];
+}
+
 - (void)setCopyAccessibilityIdentifier:(NSString *)copyID
                       locationSegmentIndex:(NSInteger)locationIndex
 {

@@ -59,7 +59,6 @@ your GitHub theme: light or dark.
 </tr>
 <tr>
 <td align="center" width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/space-changes-detail-dark.png"><img src="docs/images/screenshots/space-changes-detail-light.png" width="240" alt="Space change detail"></picture><br><sub>Space change detail</sub></td>
-<td align="center" width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/large-files-dark.png"><img src="docs/images/screenshots/large-files-light.png" width="240" alt="Large files"></picture><br><sub>Large files</sub></td>
 <td align="center" width="33%"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/file-search-dark.png"><img src="docs/images/screenshots/file-search-light.png" width="240" alt="File search"></picture><br><sub>File search</sub></td>
 </tr>
 <tr>
@@ -83,8 +82,8 @@ your GitHub theme: light or dark.
   generic grey placeholder that iOS returns for denied requests, and falls back
   to App Store artwork (iTunes Lookup) for store apps. See
   [Icons on stock iOS](#icons-on-stock-ios).
-- Filter by size and source, sort by scan order / name / size, and search by
-  name, Bundle ID or pinyin initials. Filters and sort are remembered.
+- Search by name, Bundle ID or pinyin initials. Tapping the total at the top
+  opens file search across apps.
 
 ### Backup
 
@@ -101,18 +100,12 @@ your GitHub theme: light or dark.
   scope, iOS version, timestamps and per-part hashes.
 - Backups can be exported as a `.wqbackup` package and imported again through
   the share sheet or Files.
-- The list is grouped per app with per-group totals and a search field;
-  optional retention (keep all / 1 / 3 / 5 / 10) trims old backups and never
-  touches automatic safety backups.
-- Load profiles: Standard, Automatic (backs off when the device gets hot) or
-  Low-load, chosen in Settings. SHA-256, safety backups and rollback are kept
-  in every profile.
+- The list is grouped per app with per-group totals and a search field.
 
 ### Backup storage
 
-- Settings › Backup Storage: whether backups show in the Files app and go into
-  iCloud or computer backups (both off by default).
-- Backups are plain folders: anyone with the files can read them.
+- Backups live in the app's own folder and are plain folders on disk: anyone
+  with the files can read them.
 - Backups made in the old encrypted format are shown as an unsupported old
   format. They cannot be restored, browsed, checked, exported or transferred;
   they can only be deleted.
@@ -133,13 +126,9 @@ your GitHub theme: light or dark.
 
 ### Wi-Fi sharing
 
-- Open Backups → Find Files, choose a file version, then tap Wi-Fi Share. On a
-  device connected to the same Wi-Fi, scan the QR code or open the download link.
-- The link serves a temporary copy of the selected file. It expires after 15
-  minutes or when you leave the screen or app. Use a trusted network because the
-  HTTP connection is unencrypted.
-
-- For a whole backup, choose Wi-Fi Transfer from the backup's action menu.
+- For a whole backup, choose Wi-Fi migration from the backup's action menu.
+  On a device connected to the same Wi-Fi, scan the QR code or open the
+  download link; it expires after 15 minutes or when you leave the screen.
   On the receiving device, open Backups → Import Backup → Receive Backup and
   scan, read from a photo, or paste the transfer code in WQManager.
 - A Wi-Fi transfer is plain HTTP on the local network: use a trusted network,
@@ -160,36 +149,28 @@ your GitHub theme: light or dark.
   bar show the selected total, with the clean button beside it.
 - Container identity re-checked immediately before deletion.
 - A confirmation sheet lists the apps, the amount and the risks; cleaning starts
-  only after holding the button for 1 second (Settings can make it a tap).
-- Live cancellation and operation history.
+  only after holding the button for 1 second.
+- Live cancellation while cleaning runs.
 
-### Space Lens
+### File browser
 
-- Browse an app container one level at a time as a bubble map: each child's
-  area follows its size, so the biggest folders stand out at a glance.
-- Drill into folders, jump anywhere from the breadcrumb, preview files, and
-  switch to a precise list at any time.
+- Browse an app container, an App Group shared container or a system shared
+  container one level at a time, with each item's size beside it.
+- Drill into folders, jump anywhere from the breadcrumb, and preview files.
 - Preview images, JSON, text, video and audio in place; other binary formats fall
   back to a bounded hex dump. Text shows up to 64 KiB; full files can be shared.
-- Select several items to export or delete, swipe a row to delete one, or
-  long-press a bubble for preview, share, copy path or delete.
-- Deletions land in a bin (Settings → Data) that can restore items to their
+- Swipe a row to delete or export one item, or long-press for preview, share,
+  copy path and the other file operations. There is no multi-select.
+- Deletions land in the recycle bin (Settings) that can restore items to their
   original folder, remove them, or empty everything.
 
 ### File tools
 
-- Large-file and duplicate audit across accessible apps, with type filters,
-  SHA-256 verification and per-app duplicate groups. Duplicate cleanup keeps at
-  least one copy per app and moves files to the Space Lens bin instead of
-  deleting them outright.
-- Export center: select files from any app, filter by type, then share the
-  staged folder or save it through the system document picker. An export is
-  only marked complete after the destination finishes; cancelling removes the
-  staging tree.
-- Global file search: search user files across every accessible app by file
-  name, relative path or app name while results stream in. Filter by type and
-  minimum size, sort by path/size/newest, preview in place or jump to the
-  containing folder.
+- Global file search: search user files across every accessible app and its
+  App Group shared containers by file name, relative path or app name while
+  results stream in, largest first. Filter by type, tap a result to jump to
+  its containing folder, swipe to delete it into the recycle bin, or
+  long-press for the file operations.
 - File tools share a bounded catalog (50,000 files / 100,000 entries per app)
   and exclude `Library/Caches` and `tmp` unless a screen explicitly includes
   them.
@@ -205,16 +186,8 @@ your GitHub theme: light or dark.
 - The detail screen's "Folders" action records a metadata-only directory
   snapshot (relative paths, sizes and modification times). Each app keeps six
   records. Choose an older snapshot from the current container as the baseline,
-  compare folder and file changes, and open matching folders in Space Lens.
+  compare folder and file changes, and open matching folders in the file browser.
   A complete scan preserves exact totals even when a stored index is capped.
-
-### History
-
-- Every backup, export, import, restore, rollback, cleanup and failure is
-  recorded locally.
-- Export the whole record set as CSV for a spreadsheet or a bug report.
-- Records are grouped by day and operation type; groups collapse into a single
-  card and expand to per-item details.
 
 ### Interface
 

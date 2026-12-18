@@ -21,11 +21,10 @@ tested on iPhone. Container access is the same.
 ### Is my data uploaded anywhere?
 
 Backups, files and reports stay on the device until you export or share them.
-Icon lookup sends the bundle ID to Apple's public iTunes Lookup. Manual update
-checks contact GitHub. In a Debug build, launch with `WQM_ICON_REMOTE=0` to
-disable the icon lookup.
+Icon lookup may send the bundle ID to Apple's public iTunes Lookup when no
+local icon or icon source matches.
 
-Wi-Fi Share and Wi-Fi Transfer never leave the local network: the app listens on
+Wi-Fi Transfer never leaves the local network: the app listens on
 the Wi-Fi interface for the length of one session and the receiving device
 downloads directly from it. Nothing is uploaded to a server, and both features
 stop on their own when the session ends.
@@ -106,14 +105,6 @@ package fails verification or any directory cannot be compared. It does not skip
 the typed-name confirmation or the automatic safety backup — it narrows what you
 are agreeing to.
 
-### Can I share a single file to another device without sending a whole backup?
-
-Yes. Backups → 找回文件 (Find Files), pick a file version, then Wi-Fi 分享. The
-other device scans the QR code or opens the link and downloads that one file.
-The session ends after 15 minutes, or as soon as you leave the screen or
-background the app. The transfer is plain HTTP on the local network — do not use
-it on a network you do not trust.
-
 ### Is the backup encrypted?
 
 No. Backups are plain folders that anyone with the files can read. Keep the
@@ -142,9 +133,9 @@ back or recovered.
 ### Which directories are cleaned?
 
 The Cleaner tab handles `Library/Caches` and `tmp` in selected app data
-containers. Each directory can be selected separately. The separate Shared
-Containers browser offers to move selected items in readable App Groups to
-the recycle bin, with a confirmation describing the impact on shared apps.
+containers. Each directory can be selected separately. In the shared
+containers browser, single items can be moved to the recycle bin by swipe or
+long-press; there is no multi-select.
 
 ### Why is the cleaned size smaller than what iOS Settings shows?
 
@@ -152,10 +143,11 @@ iOS Settings includes other categories (documents, app bundles, shared
 containers). WQManager only reports the cache and temporary directories it is
 allowed to touch.
 
-### Can I skip the typed confirmation?
+### Can I skip the hold-to-confirm?
 
-Yes: Settings → Data → "Clean confirmation". When off, cleaning still requires
-the scope confirmation, but no typing.
+No. The confirmation sheet lists the apps, the amount and the risks, and
+cleaning starts only after holding the button for one second; there is no
+setting to change that, and no typed confirmation.
 
 ## Privacy and safety
 
@@ -185,10 +177,8 @@ problem, usually fixed by clearing DerivedData.
 
 ### How do I regenerate the docs screenshots?
 
-Run a Debug build on an iPhone simulator with `WQM_UI_FIXTURES=1`,
-`WQM_UI_APPEARANCE=light` and `WQM_ICON_REMOTE=0`. Set `WQM_UI_FIXTURES_TAB` to
-`0` for Apps, `2` for Cleaner, `3` for History or `4` for Settings. To show the
-version footer, also set `WQM_UI_SETTINGS_SCROLL=1` on the Settings launch.
-When launching through `simctl`, prefix those environment variables with
-`SIMCTL_CHILD_`. Capture the screen with `xcrun simctl io <udid> screenshot
-<output.png>`. The UI test data label is expected on sample lists.
+Manually: the `WQM_UI_*` fixture hooks that used to seed demo data were
+removed. Run the app on an iPhone simulator or device with sample data,
+arrange each screen, and capture it (on the simulator:
+`xcrun simctl io <udid> screenshot <output.png>`), once in light mode and once
+in dark mode.

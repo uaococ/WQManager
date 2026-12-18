@@ -41,6 +41,9 @@ typedef NS_ENUM(NSInteger, WQMOperationStatus) {
 
 @end
 
+/// Historical name: nothing is stored any more. This only mints a record
+/// and posts it as a change notification for other screens to refresh
+/// from; there is no history list behind it.
 @interface WQMOperationStore : NSObject
 
 + (WQMOperationRecord *)beginOperation:(WQMOperationKind)kind

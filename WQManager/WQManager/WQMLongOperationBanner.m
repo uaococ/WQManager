@@ -41,6 +41,9 @@ static BOOL WQMBannerHidesSpinner(void) { return NO; }
 @property (nonatomic) BOOL expanded;
 @property (nonatomic) BOOL stopping;
 @property (nonatomic) BOOL quiet;
+/// Set by the atomic claim in +tryStartOperation… until the capsule is
+/// actually shown, so the entrance still plays for a claimed banner.
+@property (nonatomic) BOOL claimedPendingShow;
 
 @end
 
@@ -50,19 +53,28 @@ static BOOL WQMBannerHidesSpinner(void) { return NO; }
                             status:(NSString *)status
                      cancelHandler:(void (^)(void))cancelHandler
 {
-    if (WQMLongOperationBanner.shared.isBusy) return NO;
-    [WQMLongOperationBanner.shared showWithTitle:title status:status cancelHandler:cancelHandler];
+    // Claim first, atomically: checking isBusy and showing later (the
+    // show hops to the main queue) let two callers both pass the check.
+    WQMLongOperationBanner *banner = WQMLongOperationBanner.shared;
+    @synchronized (banner) {
+        if (banner.isBusy) return NO;
+        banner.busy = YES;
+        banner.quiet = NO;
+        banner.claimedPendingShow = YES;
+    }
+    [banner showWithTitle:title status:status cancelHandler:cancelHandler];
     return YES;
 }
 
 + (BOOL)tryClaimQuietOperation
 {
-    NSAssert(NSThread.isMainThread, @"claimed on the main thread");
     WQMLongOperationBanner *banner = WQMLongOperationBanner.shared;
-    if (banner.isBusy) return NO;
-    banner.busy = YES;
-    banner.quiet = YES;
-    return YES;
+    @synchronized (banner) {
+        if (banner.isBusy) return NO;
+        banner.busy = YES;
+        banner.quiet = YES;
+        return YES;
+    }
 }
 
 - (void)releaseQuietOperation
@@ -71,9 +83,11 @@ static BOOL WQMBannerHidesSpinner(void) { return NO; }
         dispatch_async(dispatch_get_main_queue(), ^{ [self releaseQuietOperation]; });
         return;
     }
-    if (!self.quiet) return;
-    self.quiet = NO;
-    self.busy = NO;
+    @synchronized (self) {
+        if (!self.quiet) return;
+        self.quiet = NO;
+        self.busy = NO;
+    }
 }
 
 + (BOOL)startOperationWithTitle:(NSString *)title
@@ -113,10 +127,22 @@ static BOOL WQMBannerHidesSpinner(void) { return NO; }
     self.titleText = title ?: @"";
     self.statusText = status ?: @"";
     self.cancelHandler = cancelHandler;
-    if (![self ensureWindow]) return;
+    if (![self ensureWindow]) {
+        // No scene to show in: give the claim back instead of holding
+        // the gate forever with nothing on screen.
+        @synchronized (self) {
+            if (self.claimedPendingShow) {
+                self.claimedPendingShow = NO;
+                self.busy = NO;
+            }
+        }
+        return;
+    }
 
-    BOOL wasHidden = !self.busy;
+    BOOL wasHidden = !self.busy || self.claimedPendingShow;
+    self.claimedPendingShow = NO;
     self.busy = YES;
+    self.quiet = NO;
     self.stopping = NO;
     self.stopButton.enabled = YES;
     self.stopButton.hidden = (cancelHandler == nil);
@@ -152,7 +178,7 @@ static BOOL WQMBannerHidesSpinner(void) { return NO; }
         return;
     }
     self.statusText = status ?: @"";
-    if (self.busy) [self refreshLabels];
+    if (self.busy && !self.quiet) [self refreshLabels];
 }
 
 - (void)hide
@@ -166,11 +192,21 @@ static BOOL WQMBannerHidesSpinner(void) { return NO; }
         dispatch_async(dispatch_get_main_queue(), ^{ [self hideWithCompletion:completion]; });
         return;
     }
-    if (!self.busy) {
+    BOOL ownsGate = NO;
+    @synchronized (self) {
+        // A quiet claim owns the gate without a capsule; hide() is not
+        // its owner and must not free the gate under it. Only
+        // -releaseQuietOperation ends a quiet claim.
+        if (self.busy && !self.quiet) {
+            ownsGate = YES;
+            self.busy = NO;
+            self.claimedPendingShow = NO;
+        }
+    }
+    if (!ownsGate) {
         if (completion) completion();
         return;
     }
-    self.busy = NO;
     NSUInteger generation = self.presentationGeneration;
     [self animateOutWithCompletion:^{
         if (generation != self.presentationGeneration) { if (completion) completion(); return; }

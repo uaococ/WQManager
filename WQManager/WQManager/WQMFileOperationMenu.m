@@ -79,9 +79,25 @@
                 handler:^(__unused UIAction *action) {
         [WQMExtraTools compressPaths:paths presenter:weakPresenter refresh:refresh];
     }]];
+    // Copying the path reads nothing, so it stays available when the item
+    // itself cannot be read - the same rule the file browser's own menu
+    // follows, instead of this menu offering no way to copy it at all.
+    UIAction *copyPathAction = [UIAction
+        actionWithTitle:WQML(@"LENS_COPY_PATH", @"复制路径")
+                  image:[UIImage systemImageNamed:@"doc.on.doc"]
+             identifier:nil
+                handler:^(__unused UIAction *action) {
+        UIPasteboard.generalPasteboard.string =
+            [paths componentsJoinedByString:@"\n"];
+        [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
+        [WQMAlertPresenter showToast:WQML(@"LENS_COPIED_PATH", @"已复制路径")];
+    }];
+    [actions addObject:copyPathAction];
     if (noAccess) {
-        for (UIAction *action in actions)
-            action.attributes |= UIMenuElementAttributesDisabled;
+        for (UIAction *action in actions) {
+            if (action != copyPathAction)
+                action.attributes |= UIMenuElementAttributesDisabled;
+        }
     }
     return actions;
 }

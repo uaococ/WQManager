@@ -24,6 +24,9 @@ typedef NS_ENUM(NSInteger, WQMCleanRowPhase) {
 /// The check has just changed: it pops, and the size capsule gives a little.
 - (void)playCheckChange;
 - (void)playEntranceWithDelay:(NSTimeInterval)delay;
+/// Long-press preview clipped to the card on a clear background, so the
+/// system does not paint a second, larger card behind it.
+- (UITargetedPreview *)targetedCardPreview;
 @end
 
 @interface WQMCleanerOptionControl : UIControl

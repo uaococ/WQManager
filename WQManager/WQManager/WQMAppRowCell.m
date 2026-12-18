@@ -351,4 +351,18 @@ NSString *WQMAppsRowKey(WQMAppModel *app)
     WQMMotionPress(_card, highlighted);
 }
 
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView, _card, _capsule]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
+    self.accessibilityCustomActions = nil;
+}
+
 @end

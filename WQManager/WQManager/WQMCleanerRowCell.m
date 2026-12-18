@@ -397,6 +397,16 @@
     WQMMotionRiseIn(_card, 0.52, delay);
 }
 
+- (UITargetedPreview *)targetedCardPreview
+{
+    [self layoutIfNeeded];
+    UIPreviewParameters *parameters = [UIPreviewParameters new];
+    parameters.backgroundColor = UIColor.clearColor;
+    parameters.visiblePath = [UIBezierPath bezierPathWithRoundedRect:_card.frame
+                                                        cornerRadius:_card.layer.cornerRadius];
+    return [[UITargetedPreview alloc] initWithView:self parameters:parameters];
+}
+
 /// Listed explicitly so the places appear to VoiceOver as soon as the row opens.
 - (NSArray *)accessibilityElements
 {
@@ -435,6 +445,28 @@
 - (void)expandTapped
 {
     if (self.expandHandler) self.expandHandler();
+}
+
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView, _card]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
+    _phase = WQMCleanRowPhaseIdle;
+    [_sizeCounter stop];
+    [_sweep removeAllAnimations];
+    _sweepHost.hidden = YES;
+    _card.layer.borderWidth = 0;
+    _sizeLabel.alpha = 1;
+    _sizeLabel.transform = CGAffineTransformIdentity;
+    _sizeCapsule.transform = CGAffineTransformIdentity;
+    _expandButton.transform = CGAffineTransformIdentity;
 }
 
 @end
@@ -531,6 +563,19 @@
 {
     [super setHighlighted:highlighted animated:animated];
     [WQMTheme animatePress:_box pressed:highlighted];
+}
+
+- (void)prepareForReuse
+{
+    [super prepareForReuse];
+    // Entrance and press animations write alpha/transform on the cell
+    // and its card; a reused cell must not inherit a half-faded or
+    // scaled state from the row it used to be.
+    for (UIView *view in @[self, self.contentView, _box]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
 }
 
 @end

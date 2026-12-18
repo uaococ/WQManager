@@ -60,7 +60,24 @@ static WQMFileIndexSignature WQMFileIndexReadSignature(int fd)
     @synchronized (self) { [_entries removeAllObjects]; }
 }
 
+/// The cache/lock key for a container path: the /var alias canonicalised
+/// and trailing slashes dropped, so the same container reached as
+/// /var/... and /private/var/... shares one entry and one lock instead
+/// of building (and holding) two catalogs.
+static NSString *WQMFileIndexKey(NSString *path)
+{
+    NSString *key = WQCanonicalVarPath(path);
+    while (key.length > 1 && [key hasSuffix:@"/"]) {
+        key = [key substringToIndex:key.length - 1];
+    }
+    return key;
+}
+
 /// One lock per container, so two pages asking for the same app build it once.
+/// Locks are never dropped: a caller may be holding one while another
+/// page asks, and handing out a second lock for the same container
+/// would let both build at once. The dictionary is bounded by the
+/// number of containers seen this launch.
 - (NSObject *)lockForKey:(NSString *)key
 {
     @synchronized (self) {
@@ -76,7 +93,7 @@ static WQMFileIndexSignature WQMFileIndexReadSignature(int fd)
 {
     if (reused) *reused = NO;
     if (!app.containerPath.length) return nil;
-    NSString *key = app.containerPath;
+    NSString *key = WQMFileIndexKey(app.containerPath);
     @synchronized ([self lockForKey:key]) {
         int access = WQMBorrowAppContainer(app);
         if (access < 0) return nil;
@@ -109,7 +126,8 @@ static WQMFileIndexSignature WQMFileIndexReadSignature(int fd)
 {
     if (reused) *reused = NO;
     if (!path.length) return nil;
-    @synchronized ([self lockForKey:path]) {
+    NSString *key = WQMFileIndexKey(path);
+    @synchronized ([self lockForKey:key]) {
         if (!wq_grant_acquire(path)) return nil;
         int access = WQOpenDirectoryNoLinks(path);
         if (access < 0) {
@@ -119,7 +137,7 @@ static WQMFileIndexSignature WQMFileIndexReadSignature(int fd)
         WQMFileIndexSignature current = WQMFileIndexReadSignature(access);
         close(access);
         WQMFileIndexEntry *entry;
-        @synchronized (self) { entry = _entries[path]; }
+        @synchronized (self) { entry = _entries[key]; }
         WQMFileCatalog *catalog = nil;
         if (entry && WQMFileIndexCanReuse(entry.signature, entry.catalog, current)) {
             catalog = entry.catalog;
@@ -130,7 +148,7 @@ static WQMFileIndexSignature WQMFileIndexReadSignature(int fd)
                 WQMFileIndexEntry *fresh = [WQMFileIndexEntry new];
                 fresh.signature = current;
                 fresh.catalog = catalog;
-                @synchronized (self) { _entries[path] = fresh; }
+                @synchronized (self) { _entries[key] = fresh; }
             }
         }
         wq_grant_release(path);

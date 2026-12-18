@@ -467,7 +467,7 @@ typedef NS_ENUM(NSInteger, WQMGuideState) {
     facts.layoutMargins = UIEdgeInsetsMake(14, 14, 14, 14);
     facts.layoutMarginsRelativeArrangement = YES;
     facts.backgroundColor = UIColor.tertiarySystemFillColor;
-    facts.layer.cornerRadius = 20;
+    facts.layer.cornerRadius = WQMTheme.mediumRadius;
     [facts addArrangedSubview:[self fact:@"checkmark.circle.fill" tint:UIColor.systemGreenColor title:WQML(@"BACKUP_FLOW_DONE_CHECKED", @"已核对")
                                   detail:WQML(@"BACKUP_FLOW_DONE_CHECKED_DETAIL", @"与 App 中的数据一致")]];
     __weak typeof(self) weakSelf = self;

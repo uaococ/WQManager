@@ -31,13 +31,15 @@
                                                forAxis:UILayoutConstraintAxisHorizontal];
 
     _titleLabel = [UILabel new];
-    _titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    _titleLabel.font = WQMScaledFont(15, UIFontWeightMedium, UIFontTextStyleSubheadline, 26);
+    _titleLabel.adjustsFontForContentSizeCategory = YES;
     _titleLabel.textColor = WQMTheme.textPrimaryColor;
     _titleLabel.numberOfLines = 0;
     _titleLabel.lineBreakMode = NSLineBreakByCharWrapping;
 
     _subtitleLabel = [UILabel new];
-    _subtitleLabel.font = [UIFont systemFontOfSize:13];
+    _subtitleLabel.font = WQMScaledFont(13, UIFontWeightRegular, UIFontTextStyleFootnote, 22);
+    _subtitleLabel.adjustsFontForContentSizeCategory = YES;
     _subtitleLabel.textColor = WQMTheme.textSecondaryColor;
     _subtitleLabel.numberOfLines = 0;
     _subtitleLabel.lineBreakMode = NSLineBreakByCharWrapping;
@@ -99,6 +101,11 @@
 - (void)prepareForReuse
 {
     [super prepareForReuse];
+    for (UIView *view in @[self, self.contentView, _cardView]) {
+        [view.layer removeAllAnimations];
+        view.alpha = 1;
+        view.transform = CGAffineTransformIdentity;
+    }
     [self configureTitle:nil subtitle:nil image:nil];
     [self setAccessorySymbol:nil];
     [self setTrailingView:nil];

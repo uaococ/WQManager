@@ -86,9 +86,9 @@ cannot.
 
 Verify on the device instead of guessing:
 
-- **Apps → App tools → Shared Containers** names the App Groups the build
+- **App共享容器 (Shared Containers)** names the App Groups the build
   actually holds, or says `none`.
-- **Settings → Access diagnostics** reports `AppGroupEntitlementCount`,
+- **Settings → 访问能力 (Access)** reports `AppGroupEntitlementCount`,
   `AppGroupIdentifiers` and `UsableAppGroup`.
 
 To keep the group: register `group.mumu.wqmanager` in the developer account,
@@ -150,42 +150,13 @@ way, so crash logs still symbolicate.
 `WQMReleaseVersion` in `Info.plist` follows `MARKETING_VERSION`, so a build that
 only bumps the build number still reports the same release revision.
 
-`WQM_UI_EXPORT_IMPORT_SHEET=export-running|import-running` (Debug) opens the
-export or import sheet on a made-up backup, and `WQM_UI_FORCE_CAPTURED=1` makes
-the Wi-Fi transfer screen behave as if the screen were recorded.
-
 ## Debug switches
 
-All of these are read from the process environment (set them with
-`SIMCTL_CHILD_` on the simulator, or via the scheme on device) and are compiled
-only in `DEBUG` builds.
-
-| Variable | Effect |
-|---|---|
-| `WQM_ICON_REMOTE=0` | disable App Store artwork lookup |
-| `WQM_UI_FIXTURES=1` | use fixed demo data instead of scanning; also seeds four demo backups |
-| `WQM_UI_FIXTURES_TAB=n` | open tab `n` (0 apps, 1 backups, 2 cleaner, 3 history, 4 settings) |
-| `WQM_UI_HISTORY_EXPAND=1` | expand all history groups |
-| `WQM_UI_SETTINGS_DOC=n` | push document row `n` in Settings |
-| `WQM_UI_SETTINGS_SCROLL=1` | scroll Settings to the bottom |
-| `WQM_UI_BACKUP_QUERY=wx` | prefill the backup search field |
-| `WQM_UI_ACTION_PANEL=1` | open the action sheet for the first app |
-| `WQM_UI_FEATURE=files` | open a new feature with fixture data: `files`, `history`, `trend`, `batch`, `selection`, `backup`, `compare`, `sqlite`, `plist`, `text`, `image`, or `diagnostics` |
-| `WQM_UI_RESEED_BACKUPS=1` | add backup fixtures for comparison screenshots (Debug only) |
-| `WQM_UI_LENS=1` | push the Space Lens for the first app (fixture app 社交 gets a synthetic 13.71 GB container) |
-| `WQM_UI_LENS_APP=com.example.social` | pick which app the Space Lens opens |
-| `WQM_UI_LENS_DRILL=Library/WorkMedia` | drill straight into that folder path |
-| `WQM_UI_LENS_PREVIEW=settings.json` | open the file preview for that name in the current level |
-| `WQM_UI_LENS_LIST=1` | open the Space Lens in list mode |
-| `WQM_UI_LENS_PICK=2` | with list mode, select the first two rows (shows the action bar) |
-| `WQM_UI_LENS_EXPORT=1` | run the export flow for the current selection |
-| `WQM_UI_LENS_DELETE_PROMPT=1` | open the delete confirmation for the current selection |
-| `WQM_UI_LENS_DELETE_NOW=1` | delete the selection without the dialogs (skips confirmation, for screenshots only) |
-| `WQM_UI_TRASH=1` | open Settings and push the Space Lens bin straight away |
-| `WQM_UI_TRASH_EMPTY=1` | empty the bin before pushing it (shows the empty state) |
-| `WQM_UI_APPEARANCE=light` | force the window into light mode (`dark` for dark) |
-| `WQM_UI_FORCE_SCAN=1` | scan on launch even when a recent scan is cached |
-| `WQM_UI_WIFI_LOOPBACK=1` | let the Wi-Fi share session and the migration receiver bind `127.0.0.1`, so simulator UI tests can exercise both without a real network |
+There are none left: the former `WQM_UI_*` fixture/environment hooks and
+`WQM_ICON_REMOTE` were removed with the screens they drove (history, large
+files, the Space Lens bubble map and multi-select). Screenshots are captured
+manually from a simulator or device with sample data. The only build-time
+switch is scan timing, below.
 
 ### Scan timing
 
@@ -209,8 +180,8 @@ xcrun devicectl device copy from --device <UDID> \
   --source Documents/perf-latest.log --destination perf-latest.log
 ```
 
-A normal Release build contains none of it. The Apps screen reuses a scan younger
-than 30 minutes, so tap Rescan to time the Apps scan.
+A normal Release build contains none of it. The home screen shows the cached
+list first and then rescans, so pull to refresh to time a fresh Apps scan.
 
 ## Troubleshooting
 
@@ -250,7 +221,7 @@ remain letter tiles. See the README section "Icons on stock iOS".
 Container access depends on the App Group + `worse_query` extension trick. Make
 sure both targets carry `group.mumu.wqmanager`, the app is signed with a valid
 profile, and the device was not logged out/restarted in a way that invalidated
-the extension. Re-scan from Settings → "Clear App Index Cache".
+the extension. Then clear the index from Settings → 清除索引和图标缓存 and pull to refresh on the home screen.
 
 ### Backups appear but restore refuses
 

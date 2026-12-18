@@ -90,12 +90,17 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
         stamp.dateFormat = @"yyyyMMdd-HHmmss";
         NSString *name = [NSString stringWithFormat:@"%@_%@.wqbackup",
                           WQMArchiveSafeName(verified.displayName), [stamp stringFromDate:verified.createdAt]];
+        // The export stages a whole second copy: the fixed headroom
+        // alone passes a multi-gigabyte backup that then fails mid-copy.
+        unsigned long long packageBytes = WQMAppsSupportTreeSize(verified.path);
         unsigned long long freeBytes = WQMAppsSupportVolumeAvailableBytes(NSTemporaryDirectory());
-        if (freeBytes < WQM_MIN_FREE_SPACE) {
+        unsigned long long requiredBytes = packageBytes > ULLONG_MAX - WQM_MIN_FREE_SPACE
+            ? ULLONG_MAX : packageBytes + WQM_MIN_FREE_SPACE;
+        if (freeBytes < requiredBytes) {
             finish(nil, WQMArchiveError(5, [NSString stringWithFormat:
                                             WQML(@"ARCHIVE_ERROR_NO_SPACE",
                                                  @"可用空间不足：至少需要 %@，当前 %@。"),
-                                            WQMFormatBytes(WQM_MIN_FREE_SPACE),
+                                            WQMFormatBytes(requiredBytes),
                                             WQMFormatBytes(freeBytes)]));
             return;
         }
