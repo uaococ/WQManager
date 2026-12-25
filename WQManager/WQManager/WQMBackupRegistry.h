@@ -1,0 +1,64 @@
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+/// Where a backup came from.
+typedef NS_ENUM(NSInteger, WQMBackupOrigin) {
+    /// Not in the registry, or changed since it was registered: treated as imported.
+    WQMBackupOriginUnverified = 0,
+    /// Made by this app on this device.
+    WQMBackupOriginLocal,
+    /// Made by this app on this device before a restore; the only kind a rollback uses.
+    WQMBackupOriginSafety,
+    /// Imported or received from another device.
+    WQMBackupOriginImported,
+};
+
+/// What the list shows for a backup without opening it.
+@interface WQMBackupRegistryEntry : NSObject
+/// Relative to the library: "bundle/name".
+@property (nonatomic, copy) NSString *relativePath;
+@property (nonatomic) WQMBackupOrigin origin;
+@property (nonatomic, copy, nullable) NSString *safetyFor;
+/// SHA-256 (hex) of manifest.plist.
+@property (nonatomic, copy) NSString *fingerprint;
+@property (nonatomic, copy) NSString *bundleIdentifier;
+@property (nonatomic, copy) NSString *displayName;
+@property (nonatomic, copy) NSString *scopeCode;
+@property (nonatomic, copy) NSString *scopeName;
+@property (nonatomic, copy) NSArray<NSString *> *requestedParts;
+@property (nonatomic, strong) NSDate *createdAt;
+@property (nonatomic) unsigned long long totalBytes;
+@property (nonatomic, copy) NSString *note;
+@property (nonatomic) BOOL protectedBackup;
+/// The row as stored, for the recycle bin's manifest: a backup moved there
+/// carries its row so restoring it puts the row back as it was.
+- (NSDictionary<NSString *, id> *)dictionary;
++ (nullable instancetype)entryWithKey:(NSString *)key dictionary:(NSDictionary *)row;
+@end
+
+/// The registry of backups this app wrote, in Application Support where neither the
+/// Files app, computers nor same-certificate apps can write. Each write goes to a
+/// temporary file, is flushed and renamed in, and the previous version is kept.
+@interface WQMBackupRegistry : NSObject
+
+/// What is loaded may lack recent entries: the current version was unreadable and the
+/// previous one stood in (it predates the last write), or both were unreadable. A missing
+/// entry then proves nothing; a rollback goes by the manifest and its place (decision 27).
+@property (class, nonatomic, readonly) BOOL incomplete;
+/// The last write reached the disk: what is loaded is what a relaunch will read.
+@property (class, nonatomic, readonly) BOOL saved;
+
++ (nullable WQMBackupRegistryEntry *)entryForPath:(NSString *)path;
+/// NO when the new version could not be written (the entry is still in memory).
++ (BOOL)registerEntry:(WQMBackupRegistryEntry *)entry;
++ (void)removeEntryForPath:(NSString *)path;
+/// The registered origin when `fingerprint` still matches, else Unverified.
++ (WQMBackupOrigin)originForPath:(NSString *)path fingerprint:(nullable NSString *)fingerprint;
+
+/// The content SHA-256 out of a WQAppsSupportFileFingerprint string.
++ (nullable NSString *)contentDigestOfFingerprint:(nullable NSString *)fingerprint;
+
+@end
+
+NS_ASSUME_NONNULL_END

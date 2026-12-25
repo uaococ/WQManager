@@ -1,0 +1,224 @@
+name: Release unsigned IPA
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+    paths-ignore:
+      - "**.md"
+      - "LICENSE"
+      - ".gitignore"
+      - ".github/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: unsigned-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Select newest installed Xcode
+        run: |
+          python3 - <<'PY'
+          import glob, plistlib, subprocess
+          apps = []
+          for path in glob.glob('/Applications/Xcode*.app'):
+              with open(path + '/Contents/Info.plist', 'rb') as file:
+                  version = plistlib.load(file)['CFBundleShortVersionString']
+              try:
+                  parts = tuple(int(value) for value in version.split('.'))
+              except ValueError:
+                  continue
+              apps.append((parts, path))
+          assert apps, 'No Xcode installed'
+          version, path = max(apps)
+          assert version >= (26, 0), 'Install Xcode 26 or later on the runner.'
+          subprocess.run(['sudo', 'xcode-select', '-s', path + '/Contents/Developer'], check=True)
+          PY
+
+      - name: Read app version
+        run: |
+          VERSION=$(sed -n 's/.*"MARKETING_VERSION": "\([^"]*\)".*/\1/p' WQManager/WQManager.xcodeproj/project.xcproj | head -n 1)
+          test -n "$VERSION"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match app version v$VERSION" >&2
+            exit 1
+          fi
+          # Fork builds carry the upstream version plus a short build
+          # number restarting from 1 (ucoooa 2026-12-25): 0.7.3.1, then
+          # .2, .3. Run #202 is the first short-version build, hence the
+          # -201 offset; reruns of a run keep its number. The project
+          # itself stays at the upstream version so upstream updates merge
+          # cleanly; only the packaged IPA is stamped.
+          FULL_VERSION="${VERSION}.$(( ${{ github.run_number }} - 201 ))"
+          echo "FULL_VERSION=$FULL_VERSION" >> "$GITHUB_ENV"
+          echo "Packaging version $FULL_VERSION"
+
+      - name: Prepare compatible CI project
+        run: |
+          gem install xcodeproj --version 1.27.0 --no-document --user-install
+          ruby scripts/prepare_ci_project.rb "$RUNNER_TEMP/WQManager-CI"
+
+      - name: Build unsigned archive
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project "$RUNNER_TEMP/WQManager-CI/WQManager.xcodeproj" \
+            -scheme WQManager \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/WQManager.xcarchive" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" || {
+              grep -E "error:" "$RUNNER_TEMP/xcodebuild.log" | head -n 50 | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+              exit 1
+            }
+
+      - name: Install ldid
+        run: |
+          brew install ldid 2>&1 | tail -n 20
+          command -v ldid
+
+      - name: Package unsigned IPA
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R \
+            "$RUNNER_TEMP/WQManager.xcarchive/Products/Applications/WQManager.app" \
+            "$RUNNER_TEMP/Payload/"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $FULL_VERSION" \
+            "$RUNNER_TEMP/Payload/WQManager.app/Info.plist"
+          for appex in "$RUNNER_TEMP/Payload/WQManager.app/PlugIns/"*.appex; do
+            [ -d "$appex" ] || continue
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $FULL_VERSION" \
+              "$appex/Info.plist"
+          done
+          mkdir -p dist
+          bash -x scripts/sign_ldid.sh "$RUNNER_TEMP/Payload" 2>&1 | tee "$RUNNER_TEMP/sign.log" || {
+              tail -n 30 "$RUNNER_TEMP/sign.log" | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+              exit 1
+            }
+          # The ldid-signed IPA in dist/ is the deliverable: it is the only
+          # copy carrying the App Group entitlement SideStore/AltStore read
+          # when re-signing. Packaging $RUNNER_TEMP/Payload here shipped the
+          # unsigned original and silently dropped every entitlement.
+          test -f "dist/WQManager-${FULL_VERSION}.ipa"
+          cp "dist/WQManager-${FULL_VERSION}.ipa" \
+            "$RUNNER_TEMP/WQManager-v${FULL_VERSION}-unsigned.ipa"
+
+      - name: Verify IPA entitlements and usage descriptions
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/verify"
+          mkdir -p "$RUNNER_TEMP/verify"
+          unzip -q "$RUNNER_TEMP/WQManager-v${FULL_VERSION}-unsigned.ipa" \
+            -d "$RUNNER_TEMP/verify"
+          APP="$RUNNER_TEMP/verify/Payload/WQManager.app"
+          test -d "$APP"
+          # Release checks (from upstream check_release.sh, adapted): version
+          # format 0.7.3.build (short version) with no +commit, main app and extension
+          # versions equal, minimum iOS 26.0, not a Debug build. The settings
+          # page reads CFBundleShortVersionString, so the packaged value is
+          # also the internally displayed version.
+          grep -q 'CFBundleShortVersionString' WQManager/WQManager/WQMSettingsViewController.m
+          python3 - "$APP" "$FULL_VERSION" <<'PY'
+          import glob, os, plistlib, re, sys
+          app, full = sys.argv[1], sys.argv[2]
+          assert re.fullmatch(r'0\.7\.3\.\d+', full), f'bad version format: {full}'
+          assert '+' not in full, f'version carries a commit suffix: {full}'
+          def info(path):
+              with open(os.path.join(path, 'Info.plist'), 'rb') as f: return plistlib.load(f)
+          main = info(app)
+          assert main.get('CFBundleShortVersionString') == full, \
+              f"main version {main.get('CFBundleShortVersionString')} != {full}"
+          assert main.get('MinimumOSVersion') == '26.0', \
+              f"main MinimumOSVersion {main.get('MinimumOSVersion')} != 26.0"
+          appexes = sorted(glob.glob(os.path.join(app, 'PlugIns', '*.appex')))
+          assert len(appexes) == 1, f'expected exactly one extension, found {appexes}'
+          ext = info(appexes[0])
+          assert ext.get('CFBundleShortVersionString') == full, \
+              f"extension version {ext.get('CFBundleShortVersionString')} != {full}"
+          assert ext.get('MinimumOSVersion') == '26.0', \
+              f"extension MinimumOSVersion {ext.get('MinimumOSVersion')} != 26.0"
+          assert not glob.glob(os.path.join(app, '*.dSYM')), 'dSYM inside app bundle (Debug build?)'
+          print(f'version {full} consistent, MinimumOSVersion 26.0, one extension')
+          PY
+          check_entitlements() {
+            local exec_path="$1" label="$2" declared="$3"
+            ldid -e "$exec_path" > "$RUNNER_TEMP/verify/ent.plist"
+            python3 - "$RUNNER_TEMP/verify/ent.plist" "$label" "$declared" <<'PY'
+          import plistlib, sys
+          with open(sys.argv[1], 'rb') as f: ent = plistlib.load(f)
+          with open(sys.argv[3], 'rb') as f: declared = plistlib.load(f)
+          assert ent == declared, \
+              f"{sys.argv[2]}: entitlements {ent} != declared {declared}"
+          assert 'get-task-allow' not in ent, f"{sys.argv[2]}: Debug entitlement present"
+          groups = ent.get('com.apple.security.application-groups') or []
+          assert groups == ['group.mumu.wqmanager'], \
+              f"{sys.argv[2]}: App Group mismatch, entitlements={ent}"
+          print(f"{sys.argv[2]}: entitlements={sorted(ent)} groups={groups}")
+          PY
+          }
+          check_entitlements "$APP/WQManager" "main app" \
+            WQManager/WQManager/WQManager.entitlements
+          APPEX_COUNT=0
+          for appex in "$APP/PlugIns/"*.appex; do
+            [ -d "$appex" ] || continue
+            APPEX_COUNT=$((APPEX_COUNT + 1))
+            check_entitlements "$appex/$(basename "$appex" .appex)" \
+              "extension $(basename "$appex")" \
+              WQManager/WQManagerShare/WQManagerShare.entitlements
+          done
+          test "$APPEX_COUNT" -eq 1
+          # Usage descriptions are Info.plist permissions, not entitlements;
+          # verify they survived packaging too.
+          for key in NSCameraUsageDescription NSLocalNetworkUsageDescription; do
+            VALUE=$(/usr/libexec/PlistBuddy -c "Print :$key" "$APP/Info.plist")
+            test -n "$VALUE"
+            echo "$key: $VALUE"
+          done
+          echo "IPA entitlement verification passed"
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WQManager-v${{ env.FULL_VERSION }}-unsigned
+          path: ${{ runner.temp }}/WQManager-v${{ env.FULL_VERSION }}-unsigned.ipa
+
+      - name: Delete old latest release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" || true
+
+      - name: Publish latest release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: latest
+          name: WQManager ${{ env.FULL_VERSION }}
+          target_commitish: ${{ github.sha }}
+          body: ''
+          fail_on_unmatched_files: true
+          files: ${{ runner.temp }}/WQManager-v${{ env.FULL_VERSION }}-unsigned.ipa
+
