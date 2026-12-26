@@ -34,15 +34,14 @@
     // or a return after truly leaving re-checks.
     if (_hasAppeared && !_leftPage) return;
     _leftPage = NO;
-    // Every entry re-checks all five rows from scratch; never show the
+    // Every entry re-checks all three rows from scratch; never show the
     // previous entry's saved state while checking.
     _environment = nil;
     _checking = YES;
     NSUInteger generation = ++_checkGeneration;
     [self applyCurrentState];
-    BOOL protectedData = UIApplication.sharedApplication.protectedDataAvailable;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSDictionary *environment = [WQMAccessDiagnostics environmentWithProtectedDataAvailable:protectedData];
+        NSDictionary *environment = [WQMAccessDiagnostics environment];
         [WQMExtraTools consumeSavedTokens];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != self->_checkGeneration) return;
@@ -109,7 +108,7 @@
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section
 {
-    if (section == 0) return 5;
+    if (section == 0) return 3;
     if (section == 1) return 2;
     if (_checking) return 1;
     NSUInteger roots = [WQMExtraTools tokenCoveredRoots].count;
@@ -200,8 +199,6 @@
     NSInteger row = indexPath.row;
     content.text = @[
         WQML(@"ACCESS_DEVICE", @"设备与系统"), @"App Group",
-        WQML(@"ACCESS_SIGNING", @"签名证据"),
-        WQML(@"ACCESS_PROTECTION", @"受保护数据"),
         WQML(@"ACCESS_HOTD0G", @"hotd0g 权限"),
     ][row];
     if (!_environment) {
@@ -226,12 +223,6 @@
     } else if (row == 1) {
         ok = [_environment[@"UsableAppGroup"] boolValue];
         detail = ok ? WQML(@"ACCESS_OK", @"可用") : WQML(@"ACCESS_UNAVAILABLE", @"不可用");
-    } else if (row == 2) {
-        ok = [_environment[@"SigningEntitlementsReadable"] boolValue];
-        detail = ok ? WQML(@"ACCESS_OK", @"可用") : WQML(@"ACCESS_UNAVAILABLE", @"不可用");
-    } else if (row == 3) {
-        ok = [_environment[@"ProtectedDataAvailable"] boolValue];
-        detail = ok ? WQML(@"ACCESS_OK", @"可用") : WQML(@"ACCESS_LOCKED", @"已锁定");
     } else {
         NSUInteger roots = [WQMExtraTools tokenCoveredRoots].count;
         ok = roots > 0;

@@ -10,7 +10,7 @@ extern CFTypeRef SecTaskCopyValueForEntitlement(SecTaskRef task, CFStringRef ent
 #endif
 
 @implementation WQMAccessDiagnostics
-+ (NSDictionary *)environmentWithProtectedDataAvailable:(BOOL)available
++ (NSDictionary *)environment
 {
     NSMutableDictionary *environment = [NSMutableDictionary new];
     for (NSString *key in @[@"kern.osversion", @"hw.machine"]) {
@@ -30,22 +30,13 @@ extern CFTypeRef SecTaskCopyValueForEntitlement(SecTaskRef task, CFStringRef ent
     environment[@"Hardware"] = NSProcessInfo.processInfo.environment[@"SIMULATOR_MODEL_IDENTIFIER"] ?: @"simulator";
 #endif
     environment[@"Simulator"] = @(TARGET_OS_SIMULATOR);
-    environment[@"SyntheticTarget"] = @NO;
-    environment[@"ProtectedDataAvailable"] = @(available);
-    environment[@"EmbeddedProfilePresent"] = @([NSBundle.mainBundle pathForResource:@"embedded" ofType:@"mobileprovision"] != nil);
-    NSUInteger groupCount = 0; BOOL usableGroup = NO, development = NO, signingReadable = NO;
-    NSMutableArray<NSString *> *groupIdentifiers = [NSMutableArray array];
+    BOOL usableGroup = NO;
 #if TARGET_OS_IOS
     SecTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
     if (task) {
-        CFErrorRef error = NULL;
-        id groups = CFBridgingRelease(SecTaskCopyValueForEntitlement(task, CFSTR("com.apple.security.application-groups"), &error));
-        signingReadable = error == NULL;
-        if (error) CFRelease(error);
+        id groups = CFBridgingRelease(SecTaskCopyValueForEntitlement(task, CFSTR("com.apple.security.application-groups"), NULL));
         if ([groups isKindOfClass:NSArray.class]) {
             for (id group in groups) if ([group isKindOfClass:NSString.class]) {
-                groupCount++;
-                if ([group length]) [groupIdentifiers addObject:group];
                 NSURL *url = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:group];
                 if (url) {
                     int fd = WQOpenDirectoryNoLinks(url.path);
@@ -53,16 +44,10 @@ extern CFTypeRef SecTaskCopyValueForEntitlement(SecTaskRef task, CFStringRef ent
                 }
             }
         }
-        id debug = CFBridgingRelease(SecTaskCopyValueForEntitlement(task, CFSTR("get-task-allow"), NULL));
-        development = [debug isKindOfClass:NSNumber.class] && [debug boolValue];
         CFRelease(task);
     }
 #endif
-    environment[@"AppGroupEntitlementCount"] = @(groupCount);
-    environment[@"AppGroupIdentifiers"] = groupIdentifiers;
-    environment[@"SigningEntitlementsReadable"] = @(signingReadable);
     environment[@"UsableAppGroup"] = @(usableGroup);
-    environment[@"DevelopmentEntitlement"] = @(development);
     return environment;
 }
 @end

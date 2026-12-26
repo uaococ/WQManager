@@ -2,10 +2,11 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// Automatic access-capability detection: signing evidence from the current
-/// process, not a guess about the certificate/vendor used to install.
+/// Automatic access-capability detection: device and system identity, and
+/// whether an App Group declared in the current process's signing
+/// entitlements has a container that actually opens.
 @interface WQMAccessDiagnostics : NSObject
-+ (NSDictionary *)environmentWithProtectedDataAvailable:(BOOL)available;
++ (NSDictionary *)environment;
 @end
 
 NS_ASSUME_NONNULL_END
