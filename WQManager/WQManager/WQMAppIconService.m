@@ -1922,7 +1922,7 @@ static void WQMAppIconDownloadSourceMap(NSString *sourceURL,
                 map[bundleID] = iconURL;
             }
             // An entry may instead match by app name ("matchName"), for an
-            // app whose bundle identifier is not fixed (hotd0g is re-signed
+            // app whose bundle identifier is not fixed (some apps are re-signed
             // under a random identifier). Only entries that say so match by
             // name; everything else still matches by bundle identifier.
             if ([matchName isKindOfClass:NSString.class] && matchName.length &&

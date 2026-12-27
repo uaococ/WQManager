@@ -14,7 +14,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /// YES when an imported blobswap token covers path, so wq_grant can skip
-/// the worse_query round trip (hotd0g first, worse_query for the rest).
+/// the worse_query round trip (token first, worse_query for the rest).
 BOOL wqm_token_covers_path(NSString *path);
 
 @interface WQMExtraTools : NSObject

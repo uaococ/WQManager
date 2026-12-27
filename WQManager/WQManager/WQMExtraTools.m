@@ -160,7 +160,10 @@ BOOL wqm_token_covers_path(NSString *path)
         normalized = [@"/private" stringByAppendingString:normalized];
     }
     for (NSString *root in roots) {
-        if ([normalized isEqualToString:root] ||
+        // A root of "/" covers every absolute path; appending "/" to it
+        // would give "//", which no path starts with.
+        if ([root isEqualToString:@"/"] ||
+            [normalized isEqualToString:root] ||
             [normalized hasPrefix:[root stringByAppendingString:@"/"]]) return YES;
     }
     return NO;

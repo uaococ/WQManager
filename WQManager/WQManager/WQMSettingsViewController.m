@@ -808,7 +808,7 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
     cell.accessibilityIdentifier = nil;
     switch (row) {
         case WQMSettingsRowAccess:
-            title = WQML(@"ACCESS_TITLE", @"访问能力");
+            title = WQML(@"TOKEN_TITLE", @"令牌 Token");
             symbol = @"stethoscope";
             cell.accessibilityIdentifier = @"settings.access";
             break;

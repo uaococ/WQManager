@@ -74,7 +74,7 @@ static const NSUInteger kWQMPreviewHexBytes = 4096;
     share.accessibilityLabel = WQML(@"LENS_EXPORT", @"导出");
     self.navigationItem.rightBarButtonItem = share;
 
-    // Borrow access for the whole preview (hotd0g token first, worse_query
+    // Borrow access for the whole preview (imported token first, worse_query
     // fallback inside wq_grant_acquire): AppGroup/SystemGroup files are not
     // token-covered, so without this every type reads as unreadable there.
     // Held until the page is popped, media playback included.

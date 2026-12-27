@@ -88,7 +88,6 @@ Verify on the device instead of guessing:
 
 - **App共享容器 (Shared Containers)** names the App Groups the build
   actually holds, or says `none`.
-- **Settings → 访问能力 (Access)** reports `UsableAppGroup`.
 
 To keep the group: register `group.mumu.wqmanager` in the developer account,
 enable it on both bundle identifiers, download a fresh profile, and sign both

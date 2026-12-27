@@ -402,7 +402,7 @@ BOOL wq_grant_with_diagnostics(NSString *path, NSInteger *failureCode, int *syst
         gQueryLock = [NSLock new];
     });
     NSString *key = wq_norm(path);
-    // An imported blobswap token already covers this path: hotd0g first,
+    // An imported blobswap token already covers this path: token first,
     // no worse_query round trip. Uncovered paths fall through as before.
     struct stat tokenStat;
     if (wqm_token_covers_path(key) &&
