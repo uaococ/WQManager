@@ -44,7 +44,17 @@ static WQMFileExport *WQMActiveFileExport;
                            attributes:nil error:NULL]) {
             NSString *target = [root stringByAppendingPathComponent:name];
             NSString *error = nil;
-            if (wq_copy_entry(path, target, &error)) {
+            // Borrow the source folder's grant before reading: without it
+            // the file may not even be visible, and wq_copy_entry's own
+            // grant retry starts by looking the file up, so it cannot
+            // recover on its own (the same trap paste had).
+            NSString *parent = path.stringByDeletingLastPathComponent;
+            BOOL parentBorrowed = wq_grant_acquire(parent);
+            BOOL sourceBorrowed = wq_grant_acquire(path);
+            BOOL copied = wq_copy_entry(path, target, &error);
+            if (sourceBorrowed) wq_grant_release(path);
+            if (parentBorrowed) wq_grant_release(parent);
+            if (copied) {
                 [urls addObject:[NSURL fileURLWithPath:target]];
             }
         }
