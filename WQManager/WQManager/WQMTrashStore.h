@@ -66,8 +66,7 @@ typedef NS_ENUM(NSInteger, WQMTrashRestoreError) {
     /// The original folder is missing, outside the container, or reached through a link.
     WQMTrashRestoreErrorDestinationFolderUnavailable = 4,
     WQMTrashRestoreErrorItemMissing = 5,
-    WQMTrashRestoreErrorCrossDevice = 6,
-    WQMTrashRestoreErrorFailed = 7,
+    WQMTrashRestoreErrorFailed = 6,
 };
 
 @interface WQMTrashStore : NSObject

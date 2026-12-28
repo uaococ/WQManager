@@ -1691,11 +1691,15 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     NSString *directory = [self currentPath];
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        // Sources first, destination last: asking for a new destination
+        // grant can evict an unborrowed source grant from the table, and
+        // the source folder grant the pasteboard borrowed at Copy/Cut time
+        // keeps the sources visible while their own grants are taken.
         NSMutableArray<NSString *> *borrowed = [NSMutableArray array];
-        if (wq_grant_acquire(directory)) [borrowed addObject:directory];
         for (NSString *source in paths) {
             if (wq_grant_acquire(source)) [borrowed addObject:source];
         }
+        if (wq_grant_acquire(directory)) [borrowed addObject:directory];
         NSUInteger skipped = 0;
         NSString *failure = nil;
         NSUInteger landed = [WQMFileOperations transferPaths:paths

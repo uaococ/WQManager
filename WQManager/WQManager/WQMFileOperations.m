@@ -7,6 +7,7 @@
 //
 
 #import "WQMFileOperations.h"
+#import "WQAccess.h"
 
 #import <errno.h>
 #import <stdio.h>
@@ -16,6 +17,9 @@
 @implementation WQMFilePasteboard {
     NSArray<NSString *> *_paths;
     BOOL _isMove;
+    /// Folders whose sandbox grant this staging borrowed, one entry per
+    /// folder. Released when the staging is cleared or replaced.
+    NSArray<NSString *> *_borrowedFolders;
 }
 
 + (instancetype)shared
@@ -30,14 +34,44 @@
 - (BOOL)isMove { return _isMove; }
 - (BOOL)hasItems { return _paths.count > 0; }
 
+/// Borrows a grant on each staged item's folder while the user is still
+/// looking at it and access is in hand. Without this the grant table can
+/// evict the source container's grant on the way to the destination, and
+/// Paste then cannot even see the source to ask for access again. A folder
+/// whose grant cannot be borrowed now does not block staging: Paste retries
+/// acquisition there and reports the real failure. Token-covered folders
+/// borrow nothing and releasing them is a no-op (see wq_grant_acquire).
+- (NSArray<NSString *> *)borrowSourceFoldersForPaths:(NSArray<NSString *> *)paths
+{
+    NSMutableArray<NSString *> *borrowed = [NSMutableArray array];
+    for (NSString *path in paths) {
+        NSString *folder = path.stringByDeletingLastPathComponent;
+        if (!folder.length || [borrowed containsObject:folder]) continue;
+        if (wq_grant_acquire(folder)) [borrowed addObject:folder];
+    }
+    return borrowed;
+}
+
+- (void)releaseBorrowedFolders:(NSArray<NSString *> *)folders
+{
+    for (NSString *folder in folders) wq_grant_release(folder);
+}
+
 - (void)stagePaths:(NSArray<NSString *> *)paths move:(BOOL)move
 {
+    // Borrow the new staging's folders before releasing the old one's, so
+    // re-staging from the same folder never drops the grant in between.
+    NSArray<NSString *> *borrowed = [self borrowSourceFoldersForPaths:paths];
+    [self releaseBorrowedFolders:_borrowedFolders];
+    _borrowedFolders = borrowed;
     _paths = [paths copy];
     _isMove = move;
 }
 
 - (void)clear
 {
+    [self releaseBorrowedFolders:_borrowedFolders];
+    _borrowedFolders = @[];
     _paths = @[];
     _isMove = NO;
 }
@@ -48,12 +82,6 @@ static BOOL WQMPathExists(NSString *path)
 {
     struct stat st;
     return lstat(path.fileSystemRepresentation, &st) == 0;
-}
-
-static BOOL WQMPathIsDirectory(NSString *path)
-{
-    struct stat st;
-    return lstat(path.fileSystemRepresentation, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
 /// "name.ext" -> "name 2.ext", "name 3.ext", … until free. A leading dot does
@@ -160,13 +188,18 @@ static NSString *WQMErrorText(NSError *error)
     for (NSString *source in paths) {
         NSString *name = source.lastPathComponent;
         NSString *destination = [directory stringByAppendingPathComponent:name];
-        if (!WQMPathExists(source)) {
+        struct stat sourceStat;
+        if (lstat(source.fileSystemRepresentation, &sourceStat) != 0) {
+            // Report the real reason: a source the sandbox will not show
+            // (EPERM) is not a missing file (ENOENT), and saying so sent
+            // the user looking for a file that was still there.
+            int failure = errno;
             firstFailure = firstFailure ?: [NSString stringWithFormat:@"%@: %@",
-                                            name, [NSString stringWithUTF8String:strerror(ENOENT)]];
+                                            name, [NSString stringWithUTF8String:strerror(failure)]];
             continue;
         }
         // A folder cannot land inside itself.
-        if (WQMPathIsDirectory(source) &&
+        if (S_ISDIR(sourceStat.st_mode) &&
             ([directory isEqualToString:source] ||
              [directory hasPrefix:[source stringByAppendingString:@"/"]])) {
             firstFailure = firstFailure ?: [NSString stringWithFormat:@"%@: %@",

@@ -7,6 +7,7 @@
 #import "WQAppsSupport.h"
 #import "WQAccessSafety.h"
 #import "WQMBackupStorage.h"
+#import "WQMFileCopy.h"
 #import "WQAccess.h"
 #include <sys/stat.h>
 #include <stdio.h>
@@ -300,6 +301,88 @@ static BOOL WQMTrashFail(NSError *_Nullable *_Nullable error, WQMTrashRestoreErr
     return NO;
 }
 
+/// Cross-volume leg of a restore: the bin and the original folder sit on
+/// different volumes, so no rename can carry the item back. It is copied
+/// into the destination folder under a staging name and verified entry by
+/// entry, renamed onto its original name inside that folder, and the bin
+/// copy is removed last. Every failure keeps the bin copy and leaves no
+/// staging copy behind; if removing the bin copy fails after the item has
+/// landed, the landed copy is removed again rather than leaving two.
+/// Returns 0 on success, otherwise the restore error to report. The caller
+/// owns both directory descriptors.
++ (WQMTrashRestoreError)restoreCrossVolumeItemWithFolderGrantHeld:(WQMTrashItem *)item
+                                   fromSession:(int)session
+                                    storedLeaf:(NSString *)storedLeaf
+                                      toParent:(int)parent
+                                        folder:(NSString *)folder
+                                          leaf:(NSString *)leaf
+{
+    struct stat stored;
+    if (fstatat(session, storedLeaf.fileSystemRepresentation, &stored, AT_SYMLINK_NOFOLLOW) != 0) {
+        return errno == ENOENT ? WQMTrashRestoreErrorItemMissing : WQMTrashRestoreErrorFailed;
+    }
+    NSString *stageLeaf = [@".wqm-restore-stage-" stringByAppendingString:NSUUID.UUID.UUIDString];
+    NSString *stagePath = [folder stringByAppendingPathComponent:stageLeaf];
+    int copyError = 0;
+    if (!WQMCopyItemVerified(item.path, stagePath, &copyError)) {
+        return WQMTrashRestoreErrorFailed;
+    }
+    // The staging copy must be the one inside the opened destination
+    // folder, not something a swapped path above it redirected elsewhere,
+    // and the bin item must still be the one that was copied.
+    struct stat staged;
+    struct stat stagedByPath;
+    struct stat storedNow;
+    if (fstatat(parent, stageLeaf.fileSystemRepresentation, &staged, AT_SYMLINK_NOFOLLOW) != 0 ||
+        lstat(WQMExactPath(stagePath), &stagedByPath) != 0 ||
+        !WQSameObject(&staged, &stagedByPath) ||
+        fstatat(session, storedLeaf.fileSystemRepresentation, &storedNow, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !WQSameObject(&stored, &storedNow)) {
+        WQMRemoveItemAtPath(stagePath);
+        return WQMTrashRestoreErrorFailed;
+    }
+    // RENAME_EXCL: an item that appeared at the destination meanwhile is
+    // never replaced.
+    if (renameatx_np(parent, stageLeaf.fileSystemRepresentation,
+                     parent, leaf.fileSystemRepresentation, RENAME_EXCL) != 0) {
+        int err = errno;
+        WQMRemoveItemAtPath(stagePath);
+        return err == EEXIST ? WQMTrashRestoreErrorDestinationExists
+                             : WQMTrashRestoreErrorFailed;
+    }
+    if (!WQMRemoveItemAtPath(item.path)) {
+        WQMRemoveItemAtPath([folder stringByAppendingPathComponent:leaf]);
+        return WQMTrashRestoreErrorFailed;
+    }
+    WQSyncDirectory(parent);
+    WQSyncDirectory(session);
+    return 0;
+}
+
+/// The copy writes into the destination folder and may have to remove the
+/// landed copy again: borrow that folder's grant for the whole leg, as
+/// writes ask for the file's own folder first (a container-root grant alone
+/// need not reach a folder levels below it). A failed borrow does not stop
+/// the leg; the copy itself reports the real failure.
++ (WQMTrashRestoreError)restoreCrossVolumeItem:(WQMTrashItem *)item
+                                   fromSession:(int)session
+                                    storedLeaf:(NSString *)storedLeaf
+                                      toParent:(int)parent
+                                        folder:(NSString *)folder
+                                          leaf:(NSString *)leaf
+{
+    BOOL borrowed = folder.length && wq_grant_acquire(folder);
+    WQMTrashRestoreError failure =
+        [self restoreCrossVolumeItemWithFolderGrantHeld:item
+                                             fromSession:session
+                                              storedLeaf:storedLeaf
+                                                toParent:parent
+                                                  folder:folder
+                                                    leaf:leaf];
+    if (borrowed) wq_grant_release(folder);
+    return failure;
+}
+
 + (BOOL)restoreItem:(WQMTrashItem *)item error:(NSError *_Nullable *_Nullable)error
 {
     if (!item.originalPath.length || !item.originalPath.isAbsolutePath) {
@@ -356,15 +439,29 @@ static BOOL WQMTrashFail(NSError *_Nullable *_Nullable error, WQMTrashRestoreErr
         close(parent);
         return WQMTrashFail(error, WQMTrashRestoreErrorItemMissing, @"item missing");
     }
-    // RENAME_EXCL closes the window between the check above and the move.
+    // Same volume: one rename, RENAME_EXCL closing the window between the
+    // check above and the move. Another volume (EXDEV — the bin in our own
+    // sandbox against a system container): the verified-copy leg above.
     if (renameatx_np(session, storedLeaf.fileSystemRepresentation,
                      parent, leaf.fileSystemRepresentation, RENAME_EXCL) != 0) {
         int err = errno;
+        if (err == EXDEV) {
+            WQMTrashRestoreError failure = [self restoreCrossVolumeItem:item
+                                                            fromSession:session
+                                                             storedLeaf:storedLeaf
+                                                               toParent:parent
+                                                                 folder:folder
+                                                                   leaf:leaf];
+            close(session);
+            close(parent);
+            if (failure) return WQMTrashFail(error, failure, @"cross-volume restore failed");
+            [self removeEmptySessionDirectoriesForItem:item];
+            return YES;
+        }
         close(session);
         close(parent);
         if (err == EEXIST) return WQMTrashFail(error, WQMTrashRestoreErrorDestinationExists, @"destination exists");
         if (err == ENOENT) return WQMTrashFail(error, WQMTrashRestoreErrorItemMissing, @"item missing");
-        if (err == EXDEV) return WQMTrashFail(error, WQMTrashRestoreErrorCrossDevice, @"cross device");
         return WQMTrashFail(error, WQMTrashRestoreErrorFailed, [NSString stringWithUTF8String:strerror(err)] ?: @"failed");
     }
     WQSyncDirectory(parent);

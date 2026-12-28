@@ -7,7 +7,9 @@
 //  app is closed, that the container is still the one the user chose, that the
 //  path below it contains no links, and that the item is the one the user
 //  confirmed. The move itself is a rename between two directories opened that
-//  way; it never falls back to copy-and-delete.
+//  way; when the bin is on another volume than the item, it copies into the
+//  bin session under a staging name, verifies the copy entry by entry, renames
+//  it into place inside the session, and only then removes the original.
 //
 
 #import <Foundation/Foundation.h>
@@ -25,8 +27,6 @@ typedef NS_ENUM(NSInteger, WQMSafeTrashOutcome) {
     WQMSafeTrashOutcomeUnsafePath,
     /// The item is gone, was replaced, or changed after the user confirmed it.
     WQMSafeTrashOutcomeItemChanged,
-    /// The bin is on another volume; nothing is copied instead.
-    WQMSafeTrashOutcomeCrossDevice,
     /// Keep last: the summary counts outcomes up to this one.
     WQMSafeTrashOutcomeFailed,
 };

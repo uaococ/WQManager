@@ -6,6 +6,7 @@
 #import "WQMSafeTrashMover.h"
 #import "WQAccess.h"
 #import "WQAccessSafety.h"
+#import "WQMFileCopy.h"
 #import "WQMLanguageManager.h"
 #include <stdio.h>
 #include <sys/stat.h>
@@ -176,9 +177,86 @@ static BOOL WQMSafeTrashNeedsGrant(NSString *path)
     return items;
 }
 
+/// Cross-volume leg of a bin move: the item and the bin session sit on
+/// different volumes, so no rename can carry it. The item is copied into the
+/// session under a staging name and verified entry by entry, renamed onto
+/// its stored name inside the session, and the original is removed last —
+/// after re-checking it is still the item the user confirmed. Every failure
+/// leaves the original in place and no copy behind: a failed copy removes
+/// its staging copy, and a failed removal of the original removes the bin
+/// copy again rather than leaving two of the item.
++ (WQMSafeTrashOutcome)copyItemWithFolderGrantHeld:(WQMSafeTrashItem *)item
+                     fromParent:(int)parent
+                           leaf:(NSString *)leaf
+                      toSession:(int)session
+                    sessionPath:(NSString *)sessionPath
+{
+    NSString *stageLeaf = [@".wqm-trash-stage-" stringByAppendingString:NSUUID.UUID.UUIDString];
+    NSString *stagePath = [sessionPath stringByAppendingPathComponent:stageLeaf];
+    int copyError = 0;
+    if (!WQMCopyItemVerified(item.originalPath, stagePath, &copyError)) {
+        return WQMSafeTrashOutcomeFailed;
+    }
+    // The staging copy must be the one inside the opened session directory,
+    // not something a swapped path above the session redirected elsewhere.
+    struct stat staged;
+    struct stat stagedByPath;
+    if (fstatat(session, stageLeaf.fileSystemRepresentation, &staged, AT_SYMLINK_NOFOLLOW) != 0 ||
+        lstat(WQMExactPath(stagePath), &stagedByPath) != 0 ||
+        !WQSameObject(&staged, &stagedByPath)) {
+        WQMRemoveItemAtPath(stagePath);
+        return WQMSafeTrashOutcomeFailed;
+    }
+    if (renameatx_np(session, stageLeaf.fileSystemRepresentation,
+                     session, item.storedName.fileSystemRepresentation, RENAME_EXCL) != 0) {
+        WQMRemoveItemAtPath(stagePath);
+        return WQMSafeTrashOutcomeFailed;
+    }
+    NSString *storedPath = [sessionPath stringByAppendingPathComponent:item.storedName];
+    // The original must still be the confirmed item at the moment it goes:
+    // a rewrite during the copy is a different file, and deleting it would
+    // lose data the bin copy does not hold.
+    struct stat current;
+    if (fstatat(parent, leaf.fileSystemRepresentation, &current, AT_SYMLINK_NOFOLLOW) != 0 ||
+        ![item matchesStat:&current]) {
+        WQMRemoveItemAtPath(storedPath);
+        return WQMSafeTrashOutcomeItemChanged;
+    }
+    if (!WQMRemoveItemAtPath(item.originalPath)) {
+        WQMRemoveItemAtPath(storedPath);
+        return WQMSafeTrashOutcomeFailed;
+    }
+    WQSyncDirectory(parent);
+    WQSyncDirectory(session);
+    return WQMSafeTrashOutcomeMoved;
+}
+
+/// The copy reads the item and finally removes it, both inside its own
+/// folder: borrow that folder's grant for the whole leg, as writes ask for
+/// the file's own folder first (a container-root grant alone need not reach
+/// a file levels below it). A failed borrow does not stop the leg; the copy
+/// itself reports the real failure.
++ (WQMSafeTrashOutcome)copyItem:(WQMSafeTrashItem *)item
+                     fromParent:(int)parent
+                           leaf:(NSString *)leaf
+                      toSession:(int)session
+                    sessionPath:(NSString *)sessionPath
+{
+    NSString *folder = item.originalPath.stringByDeletingLastPathComponent;
+    BOOL borrowed = folder.length && wq_grant_acquire(folder);
+    WQMSafeTrashOutcome outcome = [self copyItemWithFolderGrantHeld:item
+                                                          fromParent:parent
+                                                                leaf:leaf
+                                                           toSession:session
+                                                         sessionPath:sessionPath];
+    if (borrowed) wq_grant_release(folder);
+    return outcome;
+}
+
 + (WQMSafeTrashOutcome)moveItem:(WQMSafeTrashItem *)item
                   fromContainer:(WQMSafeTrashContainer *)container
                       toSession:(int)session
+                    sessionPath:(NSString *)sessionPath
 {
     if (!item.captured) return WQMSafeTrashOutcomeItemChanged;
     // Checked per item: an app can be launched while a long batch is moving.
@@ -203,12 +281,19 @@ static BOOL WQMSafeTrashNeedsGrant(NSString *path)
         close(parent);
         return WQMSafeTrashOutcomeItemChanged;
     }
-    // RENAME_EXCL: never replace something already in the session.
+    // Same volume: one rename, RENAME_EXCL so nothing in the session is
+    // ever replaced. Another volume (EXDEV — system containers against the
+    // bin in our own sandbox): the verified-copy leg above.
     if (renameatx_np(parent, leaf.fileSystemRepresentation,
                      session, item.storedName.fileSystemRepresentation, RENAME_EXCL) != 0) {
         int err = errno;
+        if (err == EXDEV) {
+            outcome = [self copyItem:item fromParent:parent leaf:leaf
+                           toSession:session sessionPath:sessionPath];
+            close(parent);
+            return outcome;
+        }
         close(parent);
-        if (err == EXDEV) return WQMSafeTrashOutcomeCrossDevice;
         if (err == ENOENT) return WQMSafeTrashOutcomeItemChanged;
         return WQMSafeTrashOutcomeFailed;
     }
@@ -225,7 +310,7 @@ static BOOL WQMSafeTrashNeedsGrant(NSString *path)
     int session = WQOpenDirectoryNoLinks(sessionPath);
     for (WQMSafeTrashItem *item in items) {
         WQMSafeTrashOutcome outcome = session >= 0
-            ? [self moveItem:item fromContainer:container toSession:session]
+            ? [self moveItem:item fromContainer:container toSession:session sessionPath:sessionPath]
             : WQMSafeTrashOutcomeFailed;
         [outcomes addObject:@(outcome)];
     }
@@ -264,11 +349,6 @@ static BOOL WQMSafeTrashNeedsGrant(NSString *path)
         [lines addObject:[NSString stringWithFormat:WQML(@"TRASH_OUTCOME_CHANGED",
             @"%lu 项未移动：确认之后它已被修改、替换或删除。请刷新后重试。"),
             (unsigned long)counts[WQMSafeTrashOutcomeItemChanged]]];
-    }
-    if (counts[WQMSafeTrashOutcomeCrossDevice]) {
-        [lines addObject:[NSString stringWithFormat:WQML(@"TRASH_OUTCOME_VOLUME",
-            @"%lu 项未移动：它和回收站不在同一个磁盘卷上，WQManager 不会改用复制再删除。"),
-            (unsigned long)counts[WQMSafeTrashOutcomeCrossDevice]]];
     }
     if (counts[WQMSafeTrashOutcomeFailed]) {
         [lines addObject:[NSString stringWithFormat:WQML(@"TRASH_OUTCOME_FAILED",

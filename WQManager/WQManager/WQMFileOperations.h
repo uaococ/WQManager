@@ -6,8 +6,10 @@
 //  WQ Files' staged copy (kolbicz/WQFiles, GPL-3.0): an item is copied into a
 //  staging folder inside the destination first and only then swapped into
 //  place, so a failed copy never destroys what was already there, and a move
-//  deletes the source only after the copy has landed. This file is
-//  Foundation-only; sandbox grants are the caller's job.
+//  deletes the source only after the copy has landed. The pasteboard holds
+//  a borrowed sandbox grant on each staged item's folder from Copy/Cut until
+//  the paste lands or the staging is cleared, so leaving the source folder
+//  cannot lose access to the source before Paste runs.
 //
 
 #import <Foundation/Foundation.h>
