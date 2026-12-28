@@ -9,7 +9,6 @@
 #import "WQMPerfProbe.h"
 #import "WQMExtraTools.h"
 #import "WQMAppIconService.h"
-#import "WQMTheme.h"
 
 @interface AppDelegate ()
 
@@ -26,9 +25,6 @@
     // Cold launch: pick up icons added to the subscription sources since the
     // last launch. Once per process; foreground returns do not re-download.
     [WQMAppIconService refreshIconSourcesOnLaunch];
-    // Warm the first long-press menu off the launch path, before the
-    // first file list is even opened.
-    dispatch_async(dispatch_get_main_queue(), ^{ [WQMTheme prewarmContextMenu]; });
     return YES;
 }
 

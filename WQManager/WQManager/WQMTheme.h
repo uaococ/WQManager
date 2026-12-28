@@ -23,11 +23,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 
 + (BOOL)shouldReduceMotion;
-/// Pay the first context menu's one-time costs (menu SF Symbols,
-/// UIMenu/UIAction, preview snapshot) ahead of the first long press,
-/// so the system's lift and menu-presentation feedback land together
-/// instead of as two separated buzzes. Once per process.
-+ (void)prewarmContextMenu;
 + (void)configureNavigationBar:(UINavigationBar *)navigationBar;
 + (void)animateEntrance:(UIView *)view delay:(NSTimeInterval)delay;
 + (void)animatePress:(UIView *)view pressed:(BOOL)pressed;

@@ -766,7 +766,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         name:WQMOperationStoreDidChangeNotification object:nil];
     self.view.backgroundColor = WQMTheme.canvasColor;
     self.view.accessibilityIdentifier = @"space.lens.screen";
-    [WQMTheme prewarmContextMenu];
     // No large title: the app name lives bold at the head of the
     // breadcrumb below, and the top-left corner is a plain back chevron
     // that leaves this page. The breadcrumb's own chevron steps up one
