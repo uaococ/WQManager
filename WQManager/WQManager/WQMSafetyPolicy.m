@@ -77,46 +77,6 @@ NSString *WQMResolvedPathForSafetyCheck(NSString *path)
     return @[@"Library/Caches", @"tmp"];
 }
 
-+ (NSArray<NSString *> *)protectedAbsolutePaths
-{
-    return @[
-        @"/var/db",
-        @"/private/var/db",
-        @"/var/MobileAsset",
-        @"/private/var/MobileAsset",
-        @"/var/db/uuidtext",
-        @"/private/var/db/uuidtext",
-        @"/var/mobile/Library/Caches",
-        @"/private/var/mobile/Library/Caches",
-        @"/var/mobile/Library/Safari",
-        @"/private/var/mobile/Library/Safari",
-        @"/private/var/containers/Data/System",
-        @"/private/var/containers/Shared/SystemGroup",
-        @"/private/var/mobile/Containers/Data/InternalDaemon",
-    ];
-}
-
-+ (BOOL)isProtectedSystemPath:(NSString *)path
-{
-    NSString *normalized = WQMNormalizeVarPath(path);
-    if (!normalized.isAbsolutePath || normalized.length == 0 || [normalized isEqualToString:@"/"]) {
-        return YES;
-    }
-    // Text first (the historical rule, unchanged), then the same test on
-    // the symlink-resolved path: a link inside an allowed container that
-    // points into a protected folder is protected too. The union only
-    // ever adds protection; the protected list itself is unchanged.
-    NSString *resolved = WQMResolvedPathForSafetyCheck(path);
-    for (NSString *protectedPath in self.protectedAbsolutePaths) {
-        NSString *prefix = WQMNormalizeVarPath(protectedPath);
-        if (WQMPathHasComponentPrefix(normalized, prefix) ||
-            (resolved.length && WQMPathHasComponentPrefix(resolved, prefix))) {
-            return YES;
-        }
-    }
-    return NO;
-}
-
 + (BOOL)isAllowedCleanupPath:(NSString *)targetPath
           inAppDataContainer:(NSString *)containerPath
                        reason:(NSString *_Nullable *_Nullable)reason
@@ -132,13 +92,8 @@ NSString *WQMResolvedPathForSafetyCheck(NSString *path)
         if (reason) *reason = WQML(@"SAFETY_ERROR_CONTAINER_BROAD", @"容器路径过于宽泛");
         return NO;
     }
-    // The paths as written, so the symlink-resolved half of the check
-    // sees the links; the whitelist comparison below stays textual, as
-    // the cache-swap symlink at Library/Caches relies on it.
-    if ([self isProtectedSystemPath:containerPath] || [self isProtectedSystemPath:targetPath]) {
-        if (reason) *reason = WQML(@"SAFETY_ERROR_SYSTEM_PATH", @"系统路径不在清理范围内");
-        return NO;
-    }
+    // The whitelist comparison below stays textual, as the cache-swap
+    // symlink at Library/Caches relies on it.
     if (!WQMPathHasComponentPrefix(target, container) || [target isEqualToString:container]) {
         if (reason) *reason = WQML(@"SAFETY_ERROR_OUTSIDE_CONTAINER",
                                    @"目标不在指定的 App Data 容器内");

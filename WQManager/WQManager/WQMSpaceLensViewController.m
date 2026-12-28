@@ -11,7 +11,6 @@
 #import "WQMLanguageManager.h"
 #import "WQMTheme.h"
 #import "WQMPathBarView.h"
-#import "WQMSafetyPolicy.h"
 #import "WQMOperationStore.h"
 #import "WQMDataRefresh.h"
 #import "WQMTrashStore.h"
@@ -1586,9 +1585,9 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 
 #pragma mark - File operations (copy / cut / paste / rename / new folder)
 
-/// The shared refusals (backup storage and protected system paths are
-/// never written through generic file operations), kept in one place so
-/// this browser and the shared menu cannot drift apart.
+/// The shared refusal (backup storage is never written through generic
+/// file operations), kept in one place so this browser and the shared
+/// menu cannot drift apart.
 - (BOOL)writeRefusedForPath:(NSString *)path
 {
     return [WQMFileOperationMenu writeRefusedForPath:path];

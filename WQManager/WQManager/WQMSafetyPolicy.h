@@ -11,13 +11,10 @@ typedef NS_ENUM(NSInteger, WQMConfirmationState) {
 @interface WQMSafetyPolicy : NSObject
 
 + (NSArray<NSString *> *)allowedCleanupRelativePaths;
-+ (NSArray<NSString *> *)protectedAbsolutePaths;
 
 + (BOOL)isAllowedCleanupPath:(NSString *)targetPath
       inAppDataContainer:(NSString *)containerPath
                    reason:(NSString *_Nullable *_Nullable)reason;
-
-+ (BOOL)isProtectedSystemPath:(NSString *)path;
 
 @end
 
@@ -26,8 +23,8 @@ typedef NS_ENUM(NSInteger, WQMConfirmationState) {
 /// prefix, never textually across a link. Components that do not exist
 /// or cannot be stat'ed are kept as written, so the result is never less
 /// specific than the input. For safety checks that compare paths as
-/// text: a link inside an allowed folder must not smuggle a protected
-/// target past a prefix test.
+/// text: a link inside an allowed folder must not smuggle a backup
+/// storage target past a prefix test.
 NSString *_Nullable WQMResolvedPathForSafetyCheck(NSString *_Nullable path);
 
 @interface WQMConfirmationGate : NSObject

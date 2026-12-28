@@ -15,7 +15,6 @@
 #import "WQMCacheService.h"
 #import "WQCacheSafety.h"
 #import "WQMOperationStore.h"
-#import "WQMSafetyPolicy.h"
 #import "WQMTheme.h"
 #import <dlfcn.h>
 #import <errno.h>
@@ -267,7 +266,7 @@ BOOL wqm_token_covers_path(NSString *path)
 + (BOOL)isReadOnlyPath:(NSString *)path
 {
     if (!path.length) return YES;
-    if ([WQMSafetyPolicy isProtectedSystemPath:path] || wq_is_backup_storage_path(path)) return YES;
+    if (wq_is_backup_storage_path(path)) return YES;
     NSString *directory = path.stringByDeletingLastPathComponent;
     BOOL borrowed = wq_grant_acquire(directory);
     BOOL readOnly = WQMPathIsReadOnly(path);
@@ -277,7 +276,7 @@ BOOL wqm_token_covers_path(NSString *path)
 
 + (BOOL)writeData:(NSData *)data toPath:(NSString *)path error:(NSString **)error
 {
-    if ([WQMSafetyPolicy isProtectedSystemPath:path] || wq_is_backup_storage_path(path)) {
+    if (wq_is_backup_storage_path(path)) {
         if (error) *error = WQML(@"BROWSER_WRITE_REFUSED", @"这个位置不允许写入。");
         return NO;
     }
@@ -395,12 +394,11 @@ BOOL wqm_token_covers_path(NSString *path)
             // The same validation the cache cleaner and restore apply
             // before deleting (WQMCacheService / WQMRestoreValidateApp):
             // a failed grant, a changed container, a label that no longer
-            // matches, a protected path or a running app all stop the
+            // matches, backup storage or a running app all stop the
             // purge instead of being ignored.
             BOOL borrowed = container.length > 0 && wq_grant_acquire(container);
             BOOL ok = borrowed && identityKnown && bundleIdentifier.length > 0 &&
                 container.isAbsolutePath &&
-                ![WQMSafetyPolicy isProtectedSystemPath:container] &&
                 !wq_is_backup_storage_path(container) &&
                 wq_app_run_state(bundleIdentifier) != WQAppRunStateRunning;
             if (ok) {
@@ -413,8 +411,7 @@ BOOL wqm_token_covers_path(NSString *path)
             if (ok) {
                 for (NSString *relative in @[@"Documents", @"Library", @"tmp"]) {
                     NSString *dir = [container stringByAppendingPathComponent:relative];
-                    if ([WQMSafetyPolicy isProtectedSystemPath:dir] ||
-                        wq_is_backup_storage_path(dir) ||
+                    if (wq_is_backup_storage_path(dir) ||
                         !WQCacheSafetyTargetMatchesContainer(dir, container, relative)) {
                         ok = NO;
                         break;
@@ -582,8 +579,7 @@ static BOOL WQMZipEnsureParentDirectory(NSString *directory, NSString *parent)
 {
     if (!paths.count) return;
     NSString *directory = paths.firstObject.stringByDeletingLastPathComponent;
-    if ([WQMSafetyPolicy isProtectedSystemPath:directory] ||
-        wq_is_backup_storage_path(directory)) {
+    if (wq_is_backup_storage_path(directory)) {
         WQMShowMessage(presenter, WQML(@"ZIP_COMPRESS_FAILED", @"压缩失败"),
                        WQML(@"BROWSER_WRITE_REFUSED", @"这个位置不允许写入。"));
         return;
@@ -743,8 +739,7 @@ static BOOL WQMZipEnsureParentDirectory(NSString *directory, NSString *parent)
                  refresh:(void (^)(void))refresh
 {
     NSString *directory = path.stringByDeletingLastPathComponent;
-    if ([WQMSafetyPolicy isProtectedSystemPath:directory] ||
-        wq_is_backup_storage_path(directory)) {
+    if (wq_is_backup_storage_path(directory)) {
         WQMShowMessage(presenter, WQML(@"ZIP_EXTRACT_FAILED", @"解压失败"),
                        WQML(@"BROWSER_WRITE_REFUSED", @"这个位置不允许写入。"));
         return;

@@ -7,7 +7,6 @@
 #import "WQMAlertPresenter.h"
 #import "WQMFileOperations.h"
 #import "WQMLanguageManager.h"
-#import "WQMSafetyPolicy.h"
 #import "WQAccess.h"
 #import "WQMExtraTools.h"
 #import "WQMTheme.h"
@@ -16,8 +15,7 @@
 
 + (BOOL)writeRefusedForPath:(NSString *)path
 {
-    return !path.length || wq_is_backup_storage_path(path) ||
-        [WQMSafetyPolicy isProtectedSystemPath:path];
+    return !path.length || wq_is_backup_storage_path(path);
 }
 
 + (NSArray<UIAction *> *)actionsForPaths:(NSArray<NSString *> *)paths

@@ -13,8 +13,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface WQMFileOperationMenu : NSObject
 
-/// Backup storage and protected system paths are never written through
-/// generic file operations (same refusals as the container browser).
+/// Backup storage is never written through generic file operations
+/// (same refusal as the container browser).
 + (BOOL)writeRefusedForPath:(NSString *)path;
 
 /// Copy always; Cut only when allowCut (the caller knows the source may be

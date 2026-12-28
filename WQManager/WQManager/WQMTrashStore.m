@@ -7,7 +7,6 @@
 #import "WQAppsSupport.h"
 #import "WQAccessSafety.h"
 #import "WQMBackupStorage.h"
-#import "WQMSafetyPolicy.h"
 #import "WQAccess.h"
 #include <sys/stat.h>
 #include <stdio.h>
@@ -313,14 +312,11 @@ static BOOL WQMTrashFail(NSError *_Nullable *_Nullable error, WQMTrashRestoreErr
     }
     NSString *folder = item.originalPath.stringByDeletingLastPathComponent;
     // The stored item must be exactly one leaf inside one session inside
-    // the bin, and the destination must not be a protected system path,
-    // the bin itself, or backup storage. This applies with or without a
-    // recorded container identity: an old record is not a licence to
-    // plant a file in a protected place.
+    // the bin, and the destination must not be the bin itself or backup
+    // storage. This applies with or without a recorded container
+    // identity: an old record is not a licence to plant a file there.
     NSArray<NSString *> *stored = WQMTrashStoredComponents(item.path, [self rootPath]);
     if (!stored ||
-        [WQMSafetyPolicy isProtectedSystemPath:item.originalPath] ||
-        [WQMSafetyPolicy isProtectedSystemPath:folder] ||
         wq_is_backup_storage_path(item.originalPath) ||
         WQRelativePathInside(WQMTrashCanonical([self rootPath]),
                              WQMTrashCanonical(item.originalPath)) != nil) {
