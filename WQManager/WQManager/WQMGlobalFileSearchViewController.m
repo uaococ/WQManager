@@ -1254,7 +1254,6 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     WQMAuditFile *file = _visibleFiles[(NSUInteger)indexPath.row];
     NSString *path = file.absolutePath;
     if (!path.length) return nil;
-    NSString *name = file.relativePath.lastPathComponent ?: @"";
     __weak typeof(self) weakSelf = self;
     return [UIContextMenuConfiguration configurationWithIdentifier:indexPath
                                                     previewProvider:nil
@@ -1283,7 +1282,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
             deleteAction.attributes |= UIMenuElementAttributesDisabled;
         }
         [actions addObject:deleteAction];
-        return [UIMenu menuWithTitle:name children:actions];
+        return [UIMenu menuWithChildren:actions];
     }];
 }
 

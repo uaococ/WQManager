@@ -1484,14 +1484,6 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         }]];
     }
     if (!directory) {
-        [actions addObject:[UIAction actionWithTitle:WQML(@"LENS_PREVIEW", @"预览")
-                                               image:[UIImage systemImageNamed:@"eye"]
-                                          identifier:nil
-                                             handler:^(__unused UIAction *action) {
-            __strong typeof(weakSelf) self = weakSelf;
-            if (!self) return;
-            [self openPreviewForPath:path name:name];
-        }]];
         [actions addObject:[UIAction actionWithTitle:WQML(@"LENS_EXPORT", @"导出")
                                                image:[UIImage systemImageNamed:@"square.and.arrow.up"]
                                           identifier:nil
@@ -1579,7 +1571,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
             }
         }
     }
-    return [UIMenu menuWithTitle:name children:actions];
+    return [UIMenu menuWithChildren:actions];
 }
 
 
