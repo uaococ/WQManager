@@ -248,6 +248,13 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
         ? [WQMDataRefreshPlan planForRecord:record]
         : [WQMDataRefreshPlan planForRecord:nil];
     if (!(plan.scope & WQMDataRefreshScopeTrash)) return;
+    // This page's own restore already took the row out with animation;
+    // reloading here would snap the table mid-animation. A restore
+    // finishing while this page is on top can only be its own.
+    if ([record isKindOfClass:WQMOperationRecord.class] &&
+        ((WQMOperationRecord *)record).kind == WQMOperationKindRestoreFiles &&
+        self.navigationController.topViewController == self &&
+        !self.presentedViewController) return;
     [self reloadTrash];
 }
 
@@ -314,6 +321,62 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
     self.emptyView.hidden = !empty;
     self.navigationItem.rightBarButtonItem.enabled = !empty;
     [self.tableView reloadData];
+}
+
+/// Reload after items left the trash from this page: the rows that are
+/// gone leave with the system delete animation and the rows below
+/// slide up, instead of a whole-table reload that drops the row and
+/// snaps the rest into the gap. Falls back to a plain reload when
+/// what is on screen no longer matches the old rows.
+- (void)reloadTrashRemovingPaths:(NSSet<NSString *> *)removedPaths
+{
+    NSArray<WQMTrashItem *> *previous = self.rows;
+    NSMutableArray<NSIndexPath *> *deleted = [NSMutableArray new];
+    for (NSUInteger i = 0; i < previous.count; i++) {
+        if ([removedPaths containsObject:previous[i].path ?: @""])
+            [deleted addObject:[NSIndexPath indexPathForRow:(NSInteger)i inSection:0]];
+    }
+    self.sessions = [WQMTrashStore sessions];
+    NSMutableArray<WQMTrashItem *> *rows = [NSMutableArray new];
+    NSMutableArray<WQMTrashSession *> *rowSessions = [NSMutableArray new];
+    for (WQMTrashSession *session in self.sessions) {
+        for (WQMTrashItem *item in session.items) {
+            [rows addObject:item];
+            [rowSessions addObject:session];
+        }
+    }
+    BOOL matches = deleted.count &&
+        [self.tableView numberOfRowsInSection:0] == (NSInteger)previous.count &&
+        rows.count + deleted.count == previous.count;
+    if (matches) {
+        NSMutableArray<NSString *> *keptPaths = [NSMutableArray new];
+        for (WQMTrashItem *item in previous)
+            if (![removedPaths containsObject:item.path ?: @""])
+                [keptPaths addObject:item.path ?: @""];
+        NSMutableArray<NSString *> *newPaths = [NSMutableArray new];
+        for (WQMTrashItem *item in rows) [newPaths addObject:item.path ?: @""];
+        matches = [keptPaths isEqualToArray:newPaths];
+    }
+    self.rows = rows;
+    self.rowSessions = rowSessions;
+    BOOL empty = self.rows.count == 0;
+    self.emptyView.hidden = !empty;
+    self.navigationItem.rightBarButtonItem.enabled = !empty;
+    if (!matches) {
+        [self.tableView reloadData];
+        return;
+    }
+    void (^update)(void) = ^{
+        [self.tableView deleteRowsAtIndexPaths:deleted
+                              withRowAnimation:UITableViewRowAnimationFade];
+    };
+    if (WQMTheme.shouldReduceMotion) {
+        [UIView performWithoutAnimation:^{
+            [self.tableView performBatchUpdates:update completion:nil];
+        }];
+    } else {
+        [self.tableView performBatchUpdates:update completion:nil];
+    }
 }
 
 #pragma mark - Table
@@ -383,7 +446,8 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
 - (void)deleteItem:(WQMTrashItem *)item
 {
     BOOL removed = [WQMTrashStore removeItem:item];
-    [self reloadTrash];
+    if (removed) [self reloadTrashRemovingPaths:[NSSet setWithObject:item.path ?: @""]];
+    else [self reloadTrash];
     if (removed) {
         [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
         [WQMAlertPresenter showToast:WQML(@"LENS_TRASH_DELETED", @"已删除")];
@@ -532,7 +596,8 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
         BOOL ok = [WQMBackupArchiveService restoreTrashedBackup:item error:&error];
         dispatch_async(dispatch_get_main_queue(), ^{
             [WQMLongOperationBanner.shared hide];
-            [self reloadTrash];
+            if (ok) [self reloadTrashRemovingPaths:[NSSet setWithObject:item.path ?: @""]];
+            else [self reloadTrash];
             operation.status = ok ? WQMOperationStatusSuccess : WQMOperationStatusFailure;
             [WQMOperationStore updateRecord:operation];
             if (ok) {
@@ -595,7 +660,8 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
     BOOL ok = [WQMTrashStore restoreItem:item error:&error];
     if (item.containerPath.length) wq_drop_grant(item.containerPath);
     [WQMLongOperationBanner.shared hide];
-    [self reloadTrash];
+    if (ok) [self reloadTrashRemovingPaths:[NSSet setWithObject:item.path ?: @""]];
+    else [self reloadTrash];
     if (ok) {
         operation.status = WQMOperationStatusSuccess;
         [WQMOperationStore updateRecord:operation];
@@ -636,8 +702,11 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
     [alert addAction:[UIAlertAction actionWithTitle:WQML(@"LENS_TRASH_CLEAR", @"清空")
                                               style:UIAlertActionStyleDestructive
                                             handler:^(__unused UIAlertAction *action) {
+        NSMutableSet<NSString *> *allPaths = [NSMutableSet new];
+        for (WQMTrashItem *item in self.rows) [allPaths addObject:item.path ?: @""];
         BOOL emptied = [WQMTrashStore emptyAll];
-        [self reloadTrash];
+        if (emptied) [self reloadTrashRemovingPaths:allPaths];
+        else [self reloadTrash];
         if (emptied) {
             [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
             [WQMAlertPresenter showToast:WQML(@"LENS_TRASH_EMPTIED", @"回收站已清空")];

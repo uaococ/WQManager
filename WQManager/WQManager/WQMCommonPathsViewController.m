@@ -775,7 +775,24 @@ typedef NS_ENUM(NSInteger, WQMCommonSection) {
                                     __unused UIView *sourceView,
                                     void (^completion)(BOOL)) {
         [WQMCommonPathsStore removeRecentPath:path];
-        [weakSelf reloadSections];
+        // Take the row out with the system delete animation; only when
+        // it was the last recent path does its whole section go, and
+        // that reloads as before.
+        if ([WQMCommonPathsStore recentPaths].count) {
+            void (^update)(void) = ^{
+                [weakSelf.tableView deleteRowsAtIndexPaths:@[indexPath]
+                                          withRowAnimation:UITableViewRowAnimationFade];
+            };
+            if (WQMTheme.shouldReduceMotion) {
+                [UIView performWithoutAnimation:^{
+                    [weakSelf.tableView performBatchUpdates:update completion:nil];
+                }];
+            } else {
+                [weakSelf.tableView performBatchUpdates:update completion:nil];
+            }
+        } else {
+            [weakSelf reloadSections];
+        }
         completion(YES);
     }];
     delete.image = [UIImage systemImageNamed:@"trash"];

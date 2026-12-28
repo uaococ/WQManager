@@ -446,6 +446,14 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     WQMDataRefreshPlan *plan = [record isKindOfClass:WQMOperationRecord.class]
         ? [WQMDataRefreshPlan planForRecord:record] : [WQMDataRefreshPlan planForRecord:nil];
     if (!_app || ![plan affectsAppWithBundleIdentifier:_app.bundleIdentifier]) return;
+    // This page's own delete already removed the row with animation;
+    // rescanning the level here would clear the table and snap it back.
+    // A delete finishing while this page is on top can only be its own:
+    // the other delete entry (global search) is a different page.
+    if ([record isKindOfClass:WQMOperationRecord.class] &&
+        ((WQMOperationRecord *)record).kind == WQMOperationKindDeleteFiles &&
+        self.navigationController.topViewController == self &&
+        !self.presentedViewController) return;
     _needsDataRefresh = YES;
     // 正在读的旧结果也要丢弃；页面隐藏时保留标记，回来后再读。
     [_cancellation cancel];
@@ -1398,6 +1406,26 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 
             __strong typeof(weakSelf) self = weakSelf;
             if (!self) return;
+            // Where the deleted row sits in what is on screen, found
+            // before the data changes so the row can leave with the
+            // system delete animation instead of a whole-table reload
+            // that drops it and snaps the rows below up to fill the gap.
+            NSUInteger deletedRow = NSNotFound;
+            NSUInteger shownCount = 0;
+            if (removed && (self->_searchQuery.length ||
+                            [[self currentPath] isEqualToString:level])) {
+                NSArray<NSDictionary<NSString *, id> *> *shown = [self rows];
+                shownCount = shown.count;
+                for (NSUInteger i = 0; i < shown.count; i++) {
+                    NSDictionary<NSString *, id> *child = shown[i];
+                    if (![item.displayName isEqualToString:child[WQChildNameKey] ?: @""]) continue;
+                    if (self->_searchQuery.length &&
+                        ![[self pathForChild:child].stringByDeletingLastPathComponent
+                            isEqualToString:level]) continue;
+                    deletedRow = i;
+                    break;
+                }
+            }
             NSArray<NSDictionary<NSString *, id> *> *source = self->_cache[level] ?: @[];
             if ([[self currentPath] isEqualToString:level]) source = self->_children ?: source;
             NSMutableArray<NSDictionary<NSString *, id> *> *kept = [NSMutableArray new];
@@ -1418,7 +1446,27 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
                 }
                 self->_searchResults = keptResults;
             }
-            if (self->_searchQuery.length) {
+            if (deletedRow != NSNotFound &&
+                [self->_tableView numberOfRowsInSection:0] == (NSInteger)shownCount) {
+                [self updateSummary];
+                if (!self->_searchQuery.length && !kept.count) {
+                    self->_footnoteLabel.hidden = NO;
+                    self->_footnoteLabel.text = WQML(@"LENS_EMPTY", @"这个目录是空的。");
+                }
+                NSIndexPath *path = [NSIndexPath indexPathForRow:(NSInteger)deletedRow
+                                                       inSection:0];
+                void (^update)(void) = ^{
+                    [self->_tableView deleteRowsAtIndexPaths:@[path]
+                                            withRowAnimation:UITableViewRowAnimationFade];
+                };
+                if (WQMTheme.shouldReduceMotion) {
+                    [UIView performWithoutAnimation:^{
+                        [self->_tableView performBatchUpdates:update completion:nil];
+                    }];
+                } else {
+                    [self->_tableView performBatchUpdates:update completion:nil];
+                }
+            } else if (self->_searchQuery.length) {
                 [self->_tableView reloadData];
                 [self updateSummary];
             } else if ([[self currentPath] isEqualToString:level]) {

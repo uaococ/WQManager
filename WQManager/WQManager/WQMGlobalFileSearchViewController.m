@@ -1087,10 +1087,63 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 
 - (void)showMatches:(NSArray<WQMAuditFile *> *)visible bytes:(unsigned long long)bytes
 {
+    // A delete lands here as the old list minus the removed file (plus
+    // at most one backfill row from past the display limit): take that
+    // row out with the system delete animation instead of reloading
+    // the whole table and snapping the rows below up. Anything else
+    // (scan arrivals, a new filter) reloads as before.
+    NSArray<WQMAuditFile *> *previous = _visibleFiles;
+    NSMutableArray<NSIndexPath *> *deleted = [NSMutableArray new];
+    NSMutableArray<NSIndexPath *> *inserted = [NSMutableArray new];
+    BOOL diffable = previous.count && visible.count &&
+        [self.tableView numberOfRowsInSection:0] == (NSInteger)previous.count;
+    if (diffable) {
+        NSMutableSet<NSString *> *visiblePaths = [NSMutableSet new];
+        for (WQMAuditFile *file in visible) [visiblePaths addObject:file.absolutePath ?: @""];
+        NSMutableSet<NSString *> *previousPaths = [NSMutableSet new];
+        for (WQMAuditFile *file in previous) [previousPaths addObject:file.absolutePath ?: @""];
+        for (NSUInteger i = 0; i < previous.count; i++) {
+            if (![visiblePaths containsObject:previous[i].absolutePath ?: @""])
+                [deleted addObject:[NSIndexPath indexPathForRow:(NSInteger)i inSection:0]];
+        }
+        for (NSUInteger i = 0; i < visible.count; i++) {
+            if (![previousPaths containsObject:visible[i].absolutePath ?: @""])
+                [inserted addObject:[NSIndexPath indexPathForRow:(NSInteger)i inSection:0]];
+        }
+        // The rows that stay must keep their order, and only a delete
+        // (with its backfill) is animated; larger reshuffles reload.
+        NSMutableArray<NSString *> *keptBefore = [NSMutableArray new];
+        for (WQMAuditFile *file in previous)
+            if ([visiblePaths containsObject:file.absolutePath ?: @""])
+                [keptBefore addObject:file.absolutePath ?: @""];
+        NSMutableArray<NSString *> *keptAfter = [NSMutableArray new];
+        for (WQMAuditFile *file in visible)
+            if ([previousPaths containsObject:file.absolutePath ?: @""])
+                [keptAfter addObject:file.absolutePath ?: @""];
+        diffable = deleted.count && inserted.count <= deleted.count &&
+            [keptBefore isEqualToArray:keptAfter];
+    }
     _matchedBytes = bytes;
     _visibleFiles = visible;
     [self updateScanLabel];
-    [self.tableView reloadData];
+    if (diffable) {
+        void (^update)(void) = ^{
+            [self.tableView deleteRowsAtIndexPaths:deleted
+                                  withRowAnimation:UITableViewRowAnimationFade];
+            if (inserted.count)
+                [self.tableView insertRowsAtIndexPaths:inserted
+                                      withRowAnimation:UITableViewRowAnimationFade];
+        };
+        if (WQMTheme.shouldReduceMotion) {
+            [UIView performWithoutAnimation:^{
+                [self.tableView performBatchUpdates:update completion:nil];
+            }];
+        } else {
+            [self.tableView performBatchUpdates:update completion:nil];
+        }
+    } else {
+        [self.tableView reloadData];
+    }
     [self checkAccessForVisibleFiles:visible];
 }
 
