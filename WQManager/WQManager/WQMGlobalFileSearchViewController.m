@@ -431,6 +431,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     [self.tableView registerClass:WQMSearchResultCell.class forCellReuseIdentifier:@"global-search"];
     [self.tableView registerClass:WQMSearchEmptyCell.class forCellReuseIdentifier:@"global-search.blank"];
     [self buildHeader];
+    [WQMTheme prewarmContextMenu];
     self.refreshControl = [UIRefreshControl new];
     [self.refreshControl addTarget:self action:@selector(refreshPulled) forControlEvents:UIControlEventValueChanged];
     [self loadFiles];

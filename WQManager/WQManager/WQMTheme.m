@@ -113,6 +113,51 @@ void WQMSettingsApplyMinimumRowHeight(UITableViewCell *cell)
 
 + (BOOL)shouldReduceMotion { return UIAccessibilityIsReduceMotionEnabled(); }
 
++ (void)prewarmContextMenu
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        // Every symbol the file long-press menus use (SpaceLens, the
+        // shared file-operation menu, global search, the paste menu).
+        NSArray<NSString *> *symbols = @[
+            @"chevron.right.circle", @"square.and.arrow.up", @"doc.on.doc",
+            @"scissors", @"pencil", @"archivebox", @"archivebox.fill",
+            @"trash", @"doc.on.clipboard", @"xmark.circle",
+        ];
+        NSMutableArray<UIMenuElement *> *actions = [NSMutableArray new];
+        for (NSString *symbol in symbols) {
+            [actions addObject:[UIAction actionWithTitle:@""
+                                                   image:[UIImage systemImageNamed:symbol]
+                                              identifier:nil
+                                                 handler:^(__unused UIAction *action) {}]];
+        }
+        // Kept for the process lifetime so the loaded symbols and the
+        // menu machinery stay warm; a few small images only.
+        static UIMenu *warmMenu;
+        warmMenu = [UIMenu menuWithChildren:actions];
+        static UIContextMenuConfiguration *warmConfiguration;
+        warmConfiguration = [UIContextMenuConfiguration
+            configurationWithIdentifier:nil
+                        previewProvider:nil
+                         actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
+            return warmMenu;
+        }];
+        // The targeted-preview path: layout, parameters, rounded
+        // visible path and the snapshot the system takes of the card.
+        UIView *card = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 76)];
+        card.backgroundColor = self.surfaceColor;
+        card.layer.cornerRadius = 20;
+        [card layoutIfNeeded];
+        UIPreviewParameters *parameters = [UIPreviewParameters new];
+        parameters.backgroundColor = UIColor.clearColor;
+        parameters.visiblePath = [UIBezierPath bezierPathWithRoundedRect:card.bounds
+                                                            cornerRadius:20];
+        static UITargetedPreview *warmPreview;
+        warmPreview = [[UITargetedPreview alloc] initWithView:card parameters:parameters];
+        (void)[card snapshotViewAfterScreenUpdates:NO];
+    });
+}
+
 + (void)configureNavigationBar:(UINavigationBar *)navigationBar
 {
     if (!navigationBar) return;
