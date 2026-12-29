@@ -8,6 +8,7 @@
 
 #import "WQMFileOperations.h"
 #import "WQAccess.h"
+#import "WQMFileCopy.h"
 
 #import <errno.h>
 #import <stdio.h>
@@ -81,7 +82,60 @@
 static BOOL WQMPathExists(NSString *path)
 {
     struct stat st;
-    return lstat(path.fileSystemRepresentation, &st) == 0;
+    return wq_stat(path, &st);
+}
+
+static NSArray<NSString *> *WQMAcquireGrants(NSArray<NSString *> *paths)
+{
+    NSMutableArray<NSString *> *borrowed = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    for (NSString *path in paths) {
+        if (!path.length || [seen containsObject:path]) continue;
+        [seen addObject:path];
+        if (wq_grant_acquire(path)) [borrowed addObject:path];
+    }
+    return borrowed;
+}
+
+static void WQMReleaseGrants(NSArray<NSString *> *paths)
+{
+    for (NSString *path in [paths reverseObjectEnumerator]) wq_grant_release(path);
+}
+
+static int WQMUnderlyingPOSIXError(NSError *error)
+{
+    if (!error) return 0;
+    if ([error.domain isEqualToString:NSPOSIXErrorDomain]) return (int)error.code;
+    NSError *underlying = error.userInfo[NSUnderlyingErrorKey];
+    return [underlying isKindOfClass:NSError.class] ? WQMUnderlyingPOSIXError(underlying) : 0;
+}
+
+static int WQMRenameWithGrantRetry(NSString *source, NSString *destination,
+                                   BOOL useRenamex, unsigned int flags,
+                                   BOOL destinationExists)
+{
+    int result = useRenamex
+        ? renamex_np(source.fileSystemRepresentation, destination.fileSystemRepresentation, flags)
+        : rename(source.fileSystemRepresentation, destination.fileSystemRepresentation);
+    int failure = result == 0 ? 0 : errno;
+    if (result != 0 && failure == EPERM) {
+        NSArray<NSString *> *retryBorrowed = WQMAcquireGrants(@[
+            source.stringByDeletingLastPathComponent ?: @"", source ?: @"",
+            destination.stringByDeletingLastPathComponent ?: @"",
+            destinationExists ? destination : @""]);
+        @try {
+            if (retryBorrowed.count) {
+                result = useRenamex
+                    ? renamex_np(source.fileSystemRepresentation, destination.fileSystemRepresentation, flags)
+                    : rename(source.fileSystemRepresentation, destination.fileSystemRepresentation);
+                if (result != 0) failure = errno;
+            }
+        } @finally {
+            WQMReleaseGrants(retryBorrowed);
+        }
+    }
+    if (result != 0) errno = failure;
+    return result;
 }
 
 /// "name.ext" -> "name 2.ext", "name 3.ext", … until free. A leading dot does
@@ -138,26 +192,42 @@ static NSString *WQMErrorText(NSError *error)
     NSString *stage = [directory stringByAppendingPathComponent:
                        [@".wqm-paste-stage-" stringByAppendingString:NSUUID.UUID.UUIDString]];
     NSError *error = nil;
-    if (![manager copyItemAtPath:source toPath:stage error:&error]) {
-        NSError *cleanupError = nil;
-        BOOL cleaned = ![manager fileExistsAtPath:stage] ||
-            [manager removeItemAtPath:stage error:&cleanupError];
+    BOOL copied = [manager copyItemAtPath:source toPath:stage error:&error];
+    if (!copied && WQMUnderlyingPOSIXError(error) == EPERM) {
+        if (WQMDeleteItemAtPath(stage, NULL)) {
+            NSArray<NSString *> *retryBorrowed = WQMAcquireGrants(@[
+                source.stringByDeletingLastPathComponent ?: @"", source ?: @"",
+                directory ?: @""]);
+            @try {
+                if (retryBorrowed.count) {
+                    NSError *retryError = nil;
+                    copied = [manager copyItemAtPath:source toPath:stage error:&retryError];
+                    error = copied ? nil : retryError;
+                }
+            } @finally {
+                WQMReleaseGrants(retryBorrowed);
+            }
+        }
+    }
+    if (!copied) {
+        int cleanupFailure = 0;
+        BOOL cleaned = WQMDeleteItemAtPath(stage, &cleanupFailure);
         if (errorText) *errorText = cleaned ? WQMErrorText(error)
             : [NSString stringWithFormat:@"%@; staging cleanup failed: %@",
-               WQMErrorText(error), WQMErrorText(cleanupError)];
+               WQMErrorText(error), [NSString stringWithUTF8String:strerror(cleanupFailure)]];
         return NO;
     }
     // Swap keeps the old item at the staging name until the new one is in
     // place; exclusive rename refuses to clobber anything that appeared since.
-    if (renamex_np(stage.fileSystemRepresentation, destination.fileSystemRepresentation,
-                   replace ? RENAME_SWAP : RENAME_EXCL) != 0) {
+    if (WQMRenameWithGrantRetry(stage, destination, YES,
+                                replace ? RENAME_SWAP : RENAME_EXCL, replace) != 0) {
         int failure = errno;
-        NSError *cleanupError = nil;
-        BOOL cleaned = [manager removeItemAtPath:stage error:&cleanupError];
+        int cleanupFailure = 0;
+        BOOL cleaned = WQMDeleteItemAtPath(stage, &cleanupFailure);
         if (errorText) *errorText = cleaned
             ? [NSString stringWithUTF8String:strerror(failure)]
             : [NSString stringWithFormat:@"%s; staging cleanup failed: %@",
-               strerror(failure), WQMErrorText(cleanupError)];
+               strerror(failure), [NSString stringWithUTF8String:strerror(cleanupFailure)]];
         return NO;
     }
     if (replace) {
@@ -165,11 +235,11 @@ static NSString *WQMErrorText(NSError *error)
         // name. Failing to remove it is a partial success, not a failed
         // copy: say so in *errorText and still report the landing, or
         // the caller retries and duplicates what already arrived.
-        NSError *cleanupError = nil;
-        if (![manager removeItemAtPath:stage error:&cleanupError] && errorText) {
+        int cleanupFailure = 0;
+        if (!WQMDeleteItemAtPath(stage, &cleanupFailure) && errorText) {
             *errorText = [NSString stringWithFormat:
                           @"replaced, but the old item could not be removed: %@",
-                          WQMErrorText(cleanupError)];
+                          [NSString stringWithUTF8String:strerror(cleanupFailure)]];
         }
     }
     return YES;
@@ -188,62 +258,67 @@ static NSString *WQMErrorText(NSError *error)
     for (NSString *source in paths) {
         NSString *name = source.lastPathComponent;
         NSString *destination = [directory stringByAppendingPathComponent:name];
-        struct stat sourceStat;
-        if (lstat(source.fileSystemRepresentation, &sourceStat) != 0) {
-            // Report the real reason: a source the sandbox will not show
-            // (EPERM) is not a missing file (ENOENT), and saying so sent
-            // the user looking for a file that was still there.
-            int failure = errno;
-            firstFailure = firstFailure ?: [NSString stringWithFormat:@"%@: %@",
-                                            name, [NSString stringWithUTF8String:strerror(failure)]];
-            continue;
-        }
-        // A folder cannot land inside itself.
-        if (S_ISDIR(sourceStat.st_mode) &&
-            ([directory isEqualToString:source] ||
-             [directory hasPrefix:[source stringByAppendingString:@"/"]])) {
-            firstFailure = firstFailure ?: [NSString stringWithFormat:@"%@: %@",
-                                            name, [NSString stringWithUTF8String:strerror(EINVAL)]];
-            continue;
-        }
-        WQMFileConflictPolicy itemPolicy = policy;
-        if ([destination isEqualToString:source]) {
-            if (move) { skipped++; continue; }        // already there
-            itemPolicy = WQMFileConflictKeepBoth;      // copy beside itself
-            destination = [directory stringByAppendingPathComponent:WQMFreeName(name, directory)];
-        }
-        BOOL exists = WQMPathExists(destination);
-        if (exists && itemPolicy == WQMFileConflictSkip) { skipped++; continue; }
-        if (exists && itemPolicy == WQMFileConflictKeepBoth) {
-            destination = [directory stringByAppendingPathComponent:WQMFreeName(name, directory)];
-            exists = NO;
-        }
-        BOOL ok = NO;
-        NSString *failure = nil;
-        if (move && !exists && rename(source.fileSystemRepresentation,
-                                      destination.fileSystemRepresentation) == 0) {
-            ok = YES;   // same volume: atomic, nothing to clean up
-        } else {
-            // Copy first (staged), delete the source only once it has landed.
-            ok = [self stagedCopy:source toDirectory:directory destination:destination
-                          replace:exists error:&failure];
-            if (ok && move) {
-                // The copy landed; only removing the source failed. That
-                // is a partial success (both copies exist), reported
-                // through *errorText while still counting as landed, so
-                // the caller does not paste it again and duplicate it.
-                NSError *removeError = nil;
-                if (![manager removeItemAtPath:source error:&removeError]) {
-                    failure = [NSString stringWithFormat:
-                               @"copied, but the source could not be removed: %@",
-                               WQMErrorText(removeError)];
+        NSArray<NSString *> *borrowed = WQMAcquireGrants(@[
+            source.stringByDeletingLastPathComponent ?: @"", source, directory ?: @""]);
+        @try {
+            struct stat sourceStat;
+            if (lstat(source.fileSystemRepresentation, &sourceStat) != 0) {
+                // Report the real reason: a source the sandbox will not show
+                // (EPERM) is not a missing file (ENOENT), and saying so sent
+                // the user looking for a file that was still there.
+                int failure = errno;
+                firstFailure = firstFailure ?: [NSString stringWithFormat:@"%@: %@",
+                                                name, [NSString stringWithUTF8String:strerror(failure)]];
+                continue;
+            }
+            // A folder cannot land inside itself.
+            if (S_ISDIR(sourceStat.st_mode) &&
+                ([directory isEqualToString:source] ||
+                 [directory hasPrefix:[source stringByAppendingString:@"/"]])) {
+                firstFailure = firstFailure ?: [NSString stringWithFormat:@"%@: %@",
+                                                name, [NSString stringWithUTF8String:strerror(EINVAL)]];
+                continue;
+            }
+            WQMFileConflictPolicy itemPolicy = policy;
+            if ([destination isEqualToString:source]) {
+                if (move) { skipped++; continue; }        // already there
+                itemPolicy = WQMFileConflictKeepBoth;      // copy beside itself
+                destination = [directory stringByAppendingPathComponent:WQMFreeName(name, directory)];
+            }
+            BOOL exists = WQMPathExists(destination);
+            if (exists && itemPolicy == WQMFileConflictSkip) { skipped++; continue; }
+            if (exists && itemPolicy == WQMFileConflictKeepBoth) {
+                destination = [directory stringByAppendingPathComponent:WQMFreeName(name, directory)];
+                exists = NO;
+            }
+            BOOL ok = NO;
+            NSString *failure = nil;
+            if (move && !exists && WQMRenameWithGrantRetry(source, destination, NO, 0, NO) == 0) {
+                ok = YES;   // same volume: atomic, nothing to clean up
+            } else {
+                // Copy first (staged), delete the source only once it has landed.
+                ok = [self stagedCopy:source toDirectory:directory destination:destination
+                              replace:exists error:&failure];
+                if (ok && move) {
+                    // The copy landed; only removing the source failed. That
+                    // is a partial success (both copies exist), reported
+                    // through *errorText while still counting as landed, so
+                    // the caller does not paste it again and duplicate it.
+                    int removeFailure = 0;
+                    if (!WQMDeleteItemAtPath(source, &removeFailure)) {
+                        failure = [NSString stringWithFormat:
+                                   @"copied, but the source could not be removed: %@",
+                                   [NSString stringWithUTF8String:strerror(removeFailure)]];
+                    }
                 }
             }
-        }
-        if (ok) landed++;
-        if (!ok || failure) {
-            firstFailure = firstFailure ?: [NSString stringWithFormat:@"%@: %@",
-                                            name, failure ?: @"failed"];
+            if (ok) landed++;
+            if (!ok || failure) {
+                firstFailure = firstFailure ?: [NSString stringWithFormat:@"%@: %@",
+                                                name, failure ?: @"failed"];
+            }
+        } @finally {
+            WQMReleaseGrants(borrowed);
         }
     }
     if (skippedOut) *skippedOut = skipped;
@@ -261,9 +336,13 @@ static NSString *WQMErrorText(NSError *error)
     NSString *destination = [path.stringByDeletingLastPathComponent
                              stringByAppendingPathComponent:valid];
     if ([destination isEqualToString:path]) return YES;
-    if (renamex_np(path.fileSystemRepresentation, destination.fileSystemRepresentation,
-                   RENAME_EXCL) != 0) {
-        if (errorText) *errorText = [NSString stringWithUTF8String:strerror(errno)];
+    NSString *directory = path.stringByDeletingLastPathComponent;
+    BOOL borrowed = wq_grant_acquire(directory);
+    int result = WQMRenameWithGrantRetry(path, destination, YES, RENAME_EXCL, NO);
+    int failure = errno;
+    if (borrowed) wq_grant_release(directory);
+    if (result != 0) {
+        if (errorText) *errorText = [NSString stringWithUTF8String:strerror(failure)];
         return NO;
     }
     return YES;
@@ -277,8 +356,12 @@ static NSString *WQMErrorText(NSError *error)
         return NO;
     }
     NSString *path = [directory stringByAppendingPathComponent:valid];
-    if (mkdir(path.fileSystemRepresentation, 0755) != 0) {
-        if (errorText) *errorText = [NSString stringWithUTF8String:strerror(errno)];
+    BOOL borrowed = wq_grant_acquire(directory);
+    int result = mkdir(path.fileSystemRepresentation, 0755);
+    int failure = errno;
+    if (borrowed) wq_grant_release(directory);
+    if (result != 0) {
+        if (errorText) *errorText = [NSString stringWithUTF8String:strerror(failure)];
         return NO;
     }
     return YES;

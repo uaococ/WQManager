@@ -26,6 +26,19 @@ complete GPL v3 text is included in `LICENSE`. No warranty is provided.
 - Role: sandbox-extension technique used by WQFiles and adapted by WQManager's
   container-access layer.
 
+### Facet / Hotd0gShim
+
+- Project: Facet
+- Repository: https://github.com/uaococ/Facet
+- Included/adapted: `Hotd0gShim.h` and `Hotd0gShim.m`, used as a fallback path
+  for requesting sandbox extensions when the existing grant path cannot access
+  a target.
+- Underlying project: hotd0g by Simon Münch (`lostfnm`),
+  https://github.com/lostfnm/hotd0g.
+- License: GPL-3.0-or-later, as stated in the upstream shim source headers.
+- Upstream copyright and license notices are preserved. WQManager adds explicit
+  handle release when a Photos grant fails its post-consumption verification.
+
 ## Design and workflow references
 
 ### KAMUI
@@ -64,4 +77,3 @@ documentation are not redistributed by this repository.
 
 Apple, iOS, and related names are trademarks of Apple Inc. WQManager is not
 affiliated with Apple or with the developers of managed apps.
-

@@ -13,6 +13,7 @@
 //
 
 #import "WQAccess.h"
+#import "Hotd0gShim.h"
 #import <UIKit/UIKit.h>
 #import "WQMBackupStorage.h"
 #import "WQMSafetyPolicy.h"
@@ -375,6 +376,69 @@ static BOOL wq_grant_opens(NSString *path)
     return errno != EPERM;
 }
 
+static NSArray<NSString *> *wq_facet_allowed_roots(void)
+{
+    static NSArray<NSString *> *roots;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        roots = @[
+            @"/private/var/mobile/Containers/Data/Application",
+            @"/private/var/mobile/Media",
+            @"/private/var/mobile/Library",
+            @"/private/var/mobile/Containers/Shared/AppGroup",
+        ];
+    });
+    return roots;
+}
+
+static BOOL wq_facet_path_allowed(NSString *path)
+{
+    NSString *key = wq_norm(path);
+    if (!key.length) return NO;
+    for (NSString *root in wq_facet_allowed_roots()) {
+        if ([key isEqualToString:root] || [key hasPrefix:[root stringByAppendingString:@"/"]]) return YES;
+    }
+    return NO;
+}
+
+/// Facet's Hotd0g shim returns a consumed sandbox-extension handle. Keep that
+/// handle under the same grant-table borrow and release rules as worse_query.
+static BOOL wq_facet_grant_handle(NSString *path, int64_t *handleOut)
+{
+    if (handleOut) *handleOut = -1;
+    if (!wq_facet_path_allowed(path)) {
+        wq_log(@"Facet grant refused outside supported roots: %@", wq_norm(path));
+        return NO;
+    }
+    @try {
+        NSDictionary *result = hd_grant_path(path);
+        if (![result[@"ok"] boolValue]) {
+            wq_log(@"Facet grant %@ failed at %@: %@", path,
+                   result[@"stage"] ?: @"unknown", result[@"detail"] ?: @"no detail");
+            return NO;
+        }
+        id rawHandle = result[@"handle"];
+        if (![rawHandle isKindOfClass:[NSNumber class]]) {
+            wq_log(@"Facet grant %@ returned no handle", path);
+            return NO;
+        }
+        int64_t handle = [rawHandle longLongValue];
+        if (handle < 0 || !wq_grant_opens(path)) {
+            int failure = errno;
+            if (handle >= 0) wq_release_handle(handle);
+            wq_log(@"Facet grant %@ did not open target (%@)", path, wq_errno(failure));
+            errno = failure;
+            return NO;
+        }
+        if (handleOut) *handleOut = handle;
+        else wq_release_handle(handle);
+        return YES;
+    } @catch (NSException *exception) {
+        wq_log(@"Facet grant exception for %@: %@", path, exception.reason ?: @"unknown");
+        return NO;
+    }
+}
+
 BOOL wq_grant(NSString *path)
 {
     return wq_grant_with_diagnostics(path, NULL, NULL);
@@ -416,8 +480,30 @@ BOOL wq_grant_with_diagnostics(NSString *path, NSInteger *failureCode, int *syst
     [gGrantLock unlock];
     struct stat st;
     if (lstat(key.fileSystemRepresentation, &st) != 0) {
+        int metadataError = errno;
+        if (metadataError == EPERM) {
+            [gQueryLock lock];
+            [gGrantLock lock];
+            BOOL grantedElsewhere = [gGrantTable touch:key];
+            if (!grantedElsewhere) [gGrantTable makeRoom];
+            [gGrantLock unlock];
+            if (grantedElsewhere) {
+                [gQueryLock unlock];
+                return YES;
+            }
+            int64_t facetHandle = -1;
+            BOOL facetGranted = wq_facet_grant_handle(key, &facetHandle);
+            if (facetGranted) {
+                [gGrantLock lock];
+                [gGrantTable store:facetHandle forKey:key];
+                [gGrantLock unlock];
+            }
+            [gQueryLock unlock];
+            if (facetGranted) return YES;
+        }
         if (failureCode) *failureCode = -11;
-        if (systemError) *systemError = errno;
+        if (systemError) *systemError = metadataError;
+        errno = metadataError;
         return NO;  // worse_query needs an existing target
     }
     [gQueryLock lock];
@@ -439,6 +525,7 @@ BOOL wq_grant_with_diagnostics(NSString *path, NSInteger *failureCode, int *syst
     BOOL altFirst = preferAlt >= 0 ? (BOOL)preferAlt : !wq_system_areas_reachable();
     int64_t handle = wq_query(key, altFirst);
     BOOL usedAlt = altFirst;
+    BOOL usedFacet = NO;
     if (handle >= 0 && !wq_grant_opens(key)) {
         static BOOL logged;
         if (!logged) {
@@ -463,10 +550,17 @@ BOOL wq_grant_with_diagnostics(NSString *path, NSInteger *failureCode, int *syst
             handle = alt;
         }
     }
+    if (handle < 0) {
+        int64_t facetHandle = -1;
+        if (wq_facet_grant_handle(key, &facetHandle)) {
+            handle = facetHandle;
+            usedFacet = YES;
+        }
+    }
     // Decided once, by the first grant that works: some targets refuse to
     // open for their own reasons, and a per-target fallback already covers
     // the rest, so flipping the preference back and forth only costs queries.
-    if (handle >= 0 && preferAlt < 0) {
+    if (handle >= 0 && !usedFacet && preferAlt < 0) {
         preferAlt = usedAlt;
         if (usedAlt != !wq_system_areas_reachable())
             wq_log(@"grant: the %@ query flags work on this device", usedAlt ? @"alternative" : @"standard");

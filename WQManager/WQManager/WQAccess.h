@@ -30,8 +30,11 @@ NSString *_Nullable wq_app_group(void);
 /// truth for the group this build actually owns.
 NSArray<NSString *> *wq_own_app_group_identifiers(void);
 
-// Asks for a sandbox extension covering path (once per path). Returns YES
-// when one is held for it.
+// Asks for a sandbox extension covering path (once per path). If the imported
+// token and existing worse_query route cannot grant it, falls back to Facet's
+// Hotd0g shim only under Facet's four helper roots (including descendants).
+// Both grant types use the same borrow-aware table.
+// Returns YES when access is held for the path.
 BOOL wq_grant(NSString *path);
 // Implemented in WQMExtraTools: an imported blobswap token covering path
 // lets wq_grant skip worse_query entirely.
