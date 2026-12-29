@@ -586,9 +586,15 @@ static BOOL WQMZipEnsureParentDirectory(NSString *directory, NSString *parent)
     }
     __weak UIViewController *weakPresenter = presenter;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        // Every path's own folder, not just the first one's: a selection
+        // can span containers (the cleaner's multi-app compress), and a
+        // path whose folder grant was evicted cannot even be seen to ask
+        // for its own grant again.
         NSMutableArray<NSString *> *borrowed = [NSMutableArray new];
-        if (wq_grant_acquire(directory)) [borrowed addObject:directory];
         for (NSString *path in paths) {
+            NSString *folder = path.stringByDeletingLastPathComponent;
+            if (folder.length && ![borrowed containsObject:folder] &&
+                wq_grant_acquire(folder)) [borrowed addObject:folder];
             if (wq_grant_acquire(path)) [borrowed addObject:path];
         }
         NSString *failure = nil;

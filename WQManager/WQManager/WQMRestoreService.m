@@ -1141,23 +1141,29 @@ targetConfirmedClosed:(BOOL)targetConfirmedClosed
             finish(NO, reason, nil);
             return;
         }
-        if (!wq_grant(container)) {
+        // Borrowed for the whole rollback, as the main restore flow does:
+        // a grant only asked for can be evicted mid-apply.
+        if (!wq_grant_acquire(container)) {
             finish(NO, WQML(@"RECOVERY_ERROR_GRANT_FAILED",
                             @"无法取得目标 App 的访问权限，不能自动回滚。"), nil);
             return;
         }
         if (![wq_container_label(container) isEqualToString:bundleID]) {
+            wq_grant_release(container);
             finish(NO, WQML(@"RECOVERY_ERROR_ID_MISMATCH",
                             @"目标 App 的容器标识不再匹配，不能自动回滚。"), nil);
             return;
         }
         reason = WQMRestoreRollbackBlocker(bundleID, targetConfirmedClosed);
         if (reason) {
+            wq_grant_release(container);
             finish(NO, reason, nil);
             return;
         }
         report(WQML(@"RECOVERY_PROGRESS", @"正在回滚上次中断的恢复…"));
-        if (!WQMRestoreApply(container, parts, safety, nil, &reason)) {
+        BOOL applied = WQMRestoreApply(container, parts, safety, nil, &reason);
+        wq_grant_release(container);
+        if (!applied) {
             finish(NO, reason ?: WQML(@"RECOVERY_ERROR_FAILED", @"中断恢复回滚失败。"), nil);
             return;
         }

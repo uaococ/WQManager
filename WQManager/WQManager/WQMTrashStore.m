@@ -383,7 +383,7 @@ static BOOL WQMTrashFail(NSError *_Nullable *_Nullable error, WQMTrashRestoreErr
     return failure;
 }
 
-+ (BOOL)restoreItem:(WQMTrashItem *)item error:(NSError *_Nullable *_Nullable)error
++ (BOOL)restoreItemWithFolderGrantHeld:(WQMTrashItem *)item error:(NSError *_Nullable *_Nullable)error
 {
     if (!item.originalPath.length || !item.originalPath.isAbsolutePath) {
         return WQMTrashFail(error, WQMTrashRestoreErrorUnknownDestination, @"unknown destination");
@@ -469,6 +469,24 @@ static BOOL WQMTrashFail(NSError *_Nullable *_Nullable error, WQMTrashRestoreErr
     close(parent);
     [self removeEmptySessionDirectoriesForItem:item];
     return YES;
+}
+
+/// Opening the destination folder reads inside it: borrow its grant (and
+/// the container root's, when recorded) for the whole restore, as delete
+/// and export do for their folder. Without this an evicted grant makes
+/// the folder unopenable and the restore reports it as gone. A failed
+/// borrow does not stop the restore; opening reports the real failure.
++ (BOOL)restoreItem:(WQMTrashItem *)item error:(NSError *_Nullable *_Nullable)error
+{
+    NSString *folder = item.originalPath.stringByDeletingLastPathComponent;
+    NSMutableArray<NSString *> *borrowed = [NSMutableArray new];
+    if (item.containerPath.length && wq_grant_acquire(item.containerPath))
+        [borrowed addObject:item.containerPath];
+    if (folder.length && ![borrowed containsObject:folder] && wq_grant_acquire(folder))
+        [borrowed addObject:folder];
+    BOOL ok = [self restoreItemWithFolderGrantHeld:item error:error];
+    for (NSString *path in borrowed) wq_grant_release(path);
+    return ok;
 }
 
 + (void)removeEmptySessionDirectoriesForItem:(WQMTrashItem *)item

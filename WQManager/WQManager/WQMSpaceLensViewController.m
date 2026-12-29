@@ -1689,10 +1689,29 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
                         body:WQML(@"BROWSER_WRITE_REFUSED", @"这个位置不允许写入。")];
         return;
     }
-    if (![WQMFileOperations hasConflictForPaths:paths inDirectory:directory]) {
-        [self performPastePaths:paths move:move policy:WQMFileConflictReplace];
-        return;
-    }
+    // The conflict check stats inside the destination folder: borrow its
+    // grant first (off the main thread, acquiring can query), or an
+    // evicted grant hides an existing same-name item, no conflict is
+    // reported, and the paste overwrites it without the user choosing.
+    __weak typeof(self) weakSelfForCheck = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL borrowed = wq_grant_acquire(directory);
+        BOOL conflict = [WQMFileOperations hasConflictForPaths:paths inDirectory:directory];
+        if (borrowed) wq_grant_release(directory);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelfForCheck) self = weakSelfForCheck;
+            if (!self) return;
+            if (!conflict) {
+                [self performPastePaths:paths move:move policy:WQMFileConflictReplace];
+                return;
+            }
+            [self promptPasteConflictPaths:paths move:move];
+        });
+    });
+}
+
+- (void)promptPasteConflictPaths:(NSArray<NSString *> *)paths move:(BOOL)move
+{
     UIAlertController *alert = [UIAlertController
         alertControllerWithTitle:WQML(@"BROWSER_CONFLICT_TITLE", @"已有同名项目")
                          message:WQML(@"BROWSER_CONFLICT_MESSAGE",
