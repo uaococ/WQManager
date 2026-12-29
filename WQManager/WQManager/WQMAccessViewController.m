@@ -4,6 +4,65 @@
 #import "WQMLanguageManager.h"
 #import "WQMTheme.h"
 
+
+/// The paste/clear rows, styled like the Settings first level: a small
+/// symbol centred in a disc, then the title. The card here is white
+/// (surface), so the disc takes the soft grey the Settings rows use,
+/// where the Settings disc is white on that grey.
+@interface WQMAccessActionCell : UITableViewCell
+- (void)configureWithTitle:(NSString *)title symbol:(NSString *)symbol color:(UIColor *)color;
+@end
+
+@implementation WQMAccessActionCell {
+    UIImageView *_icon;
+    UILabel *_titleLabel;
+}
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier
+{
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+    if (self) {
+        self.backgroundColor = WQMTheme.surfaceColor;
+        UIView *pressed = [UIView new];
+        pressed.backgroundColor = UIColor.tertiarySystemFillColor;
+        self.selectedBackgroundView = pressed;
+        self.separatorInset = UIEdgeInsetsMake(0, 58, 0, 14);
+
+        UIView *disc = WQMMakeSymbolDisc(36, WQMSoftFillColor(), nil, 15,
+                                         UIImageSymbolWeightMedium, &_icon);
+        _titleLabel = [UILabel new];
+        _titleLabel.font = WQMScaledFont(16, UIFontWeightMedium, UIFontTextStyleBody, 30);
+        _titleLabel.adjustsFontForContentSizeCategory = YES;
+        _titleLabel.numberOfLines = 0;
+        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[disc, _titleLabel]];
+        stack.spacing = 12;
+        stack.alignment = UIStackViewAlignmentCenter;
+        stack.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.contentView addSubview:stack];
+        NSLayoutConstraint *height = [self.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:50];
+        height.priority = 999;
+        [NSLayoutConstraint activateConstraints:@[
+            [stack.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:10],
+            [stack.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-8],
+            [stack.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+            [stack.topAnchor constraintGreaterThanOrEqualToAnchor:self.contentView.topAnchor constant:7],
+            [stack.bottomAnchor constraintLessThanOrEqualToAnchor:self.contentView.bottomAnchor constant:-7],
+            height,
+        ]];
+    }
+    return self;
+}
+
+- (void)configureWithTitle:(NSString *)title symbol:(NSString *)symbol color:(UIColor *)color
+{
+    _titleLabel.text = title;
+    _titleLabel.textColor = color;
+    _icon.image = [UIImage systemImageNamed:symbol];
+    _icon.tintColor = color;
+}
+
+@end
+
 @implementation WQMAccessViewController {
     BOOL _checking;
     NSUInteger _checkGeneration;
@@ -132,29 +191,28 @@
 }
 - (void)configureCell:(UITableViewCell *)cell indexPath:(NSIndexPath *)indexPath
 {
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    if (indexPath.section == 0) {
+        BOOL paste = indexPath.row == 0;
+        BOOL enabled = !_checking && (paste ? [WQMExtraTools savedTokenCount] == 0
+                             : [WQMExtraTools savedTokenCount] > 0);
+        UIColor *color = !enabled ? UIColor.systemGrayColor
+            : paste ? UIColor.systemBlueColor : WQMTheme.dangerColor;
+        [(WQMAccessActionCell *)cell
+            configureWithTitle:paste ? WQML(@"SANDBOX_TOKEN_PASTE", @"从剪贴板粘贴 Token")
+                                     : WQML(@"SANDBOX_TOKEN_CLEAR", @"清除已导入的 Token")
+                        symbol:paste ? @"doc.on.clipboard" : @"trash"
+                         color:color];
+        cell.selectionStyle = enabled ? UITableViewCellSelectionStyleDefault
+                                      : UITableViewCellSelectionStyleNone;
+        return;
+    }
     UIListContentConfiguration *content = cell.defaultContentConfiguration;
     WQMSettingsStyleListContent(content);
     WQMSettingsApplyMinimumRowHeight(cell);
     content.textProperties.numberOfLines = 0;
     content.secondaryTextProperties.numberOfLines = 0;
     cell.backgroundColor = WQMTheme.surfaceColor;
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    if (indexPath.section == 0) {
-        BOOL paste = indexPath.row == 0;
-        BOOL enabled = !_checking && (paste ? [WQMExtraTools savedTokenCount] == 0
-                             : [WQMExtraTools savedTokenCount] > 0);
-        content.text = paste ? WQML(@"SANDBOX_TOKEN_PASTE", @"从剪贴板粘贴 Token")
-                             : WQML(@"SANDBOX_TOKEN_CLEAR", @"清除已导入的 Token");
-        content.image = [UIImage systemImageNamed:paste ? @"doc.on.clipboard" : @"trash"];
-        UIColor *color = !enabled ? UIColor.systemGrayColor
-            : paste ? UIColor.systemBlueColor : WQMTheme.dangerColor;
-        content.textProperties.color = color;
-        content.imageProperties.tintColor = color;
-        cell.selectionStyle = enabled ? UITableViewCellSelectionStyleDefault
-                                      : UITableViewCellSelectionStyleNone;
-        cell.contentConfiguration = content;
-        return;
-    }
     if (indexPath.section == 1) {
         if (_checking) {
             content.image = [UIImage systemImageNamed:@"circle"];
@@ -192,8 +250,15 @@
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
 {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"access"];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"access"];
+    NSString *identifier = indexPath.section == 0 ? @"accessAction" : @"access";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:identifier];
+    if (!cell) {
+        cell = indexPath.section == 0
+            ? [[WQMAccessActionCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                         reuseIdentifier:identifier]
+            : [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
+                                     reuseIdentifier:identifier];
+    }
     [self configureCell:cell indexPath:indexPath];
     return cell;
 }
