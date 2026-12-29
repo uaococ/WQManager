@@ -1656,8 +1656,8 @@ NSString *wq_group_id_for_container(NSString *path)
 
 
 
-// iOS 15: lsd keeps its database under /private/var/containers, which imported tokens
-// don't reach, so the store is never found. LaunchServices still answers
+// iOS 15: lsd keeps its database under /private/var/containers, so the store
+// may be unavailable. LaunchServices still answers
 // -[LSApplicationProxy localizedName] per id (the same proxy hands out
 // icons), so names come from there. Private API: every call is guarded, and
 // answers (misses too) are cached. Used only while no store was found.

@@ -447,7 +447,7 @@ BOOL wq_grant(NSString *path)
 // Optional hook used by the shared tree helpers in WQAppsSupport.h. The
 // helpers are also compiled into the macOS fixtures, where WQAccess.m is not
 // linked; dlsym keeps that build valid without changing their signatures.
-// Goes through wq_grant, so an imported token still wins over worse_query.
+// Goes through wq_grant, using the same worse_query/Facet access flow as file operations.
 __attribute__((used, visibility("default")))
 BOOL WQAppsSupportRequestAccess(NSString *path)
 {
@@ -466,12 +466,6 @@ BOOL wq_grant_with_diagnostics(NSString *path, NSInteger *failureCode, int *syst
         gQueryLock = [NSLock new];
     });
     NSString *key = wq_norm(path);
-    // An imported blobswap token already covers this path: token first,
-    // no worse_query round trip. Uncovered paths fall through as before.
-    struct stat tokenStat;
-    if (wqm_token_covers_path(key) &&
-        lstat(key.fileSystemRepresentation, &tokenStat) == 0 &&
-        wq_grant_opens(key)) return YES;
     [gGrantLock lock];
     if ([gGrantTable touch:key]) {   // most recently used goes last
         [gGrantLock unlock];
@@ -578,29 +572,17 @@ BOOL wq_grant_with_diagnostics(NSString *path, NSInteger *failureCode, int *syst
 
 BOOL wq_grant_acquire(NSString *path)
 {
-    // Token-covered paths hold no grant to borrow: wq_grant already
-    // returned on the token alone, and the matching release is a no-op.
-    // Checking once here keeps every covered open on the token path.
     NSString *key = wq_norm(path);
-    struct stat tokenStat;
-    if (wqm_token_covers_path(key) &&
-        lstat(key.fileSystemRepresentation, &tokenStat) == 0 &&
-        wq_grant_opens(key)) return YES;
     // Grant first, then borrow under the table lock only. The table lock is
     // never held across a query (that could deadlock against a query that
     // needs the table lock to store its result, and would stall every
-    // other grant behind it). If the grant was evicted in the gap, grant
-    // again; a token-covered path returns above and holds no borrow.
+    // other grant behind it). If the grant was evicted in the gap, grant again.
     for (int attempt = 0; attempt < 3; attempt++) {
         if (!wq_grant(path)) return NO;   // also creates the locks on first use
         [gGrantLock lock];
         BOOL borrowed = [gGrantTable borrow:key];
         [gGrantLock unlock];
         if (borrowed) return YES;
-        struct stat retryStat;
-        if (wqm_token_covers_path(key) &&
-            lstat(key.fileSystemRepresentation, &retryStat) == 0 &&
-            wq_grant_opens(key)) return YES;
     }
     return NO;
 }

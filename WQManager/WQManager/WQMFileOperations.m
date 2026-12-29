@@ -40,8 +40,7 @@
 /// evict the source container's grant on the way to the destination, and
 /// Paste then cannot even see the source to ask for access again. A folder
 /// whose grant cannot be borrowed now does not block staging: Paste retries
-/// acquisition there and reports the real failure. Token-covered folders
-/// borrow nothing and releasing them is a no-op (see wq_grant_acquire).
+/// acquisition there and reports the real failure.
 - (NSArray<NSString *> *)borrowSourceFoldersForPaths:(NSArray<NSString *> *)paths
 {
     NSMutableArray<NSString *> *borrowed = [NSMutableArray array];

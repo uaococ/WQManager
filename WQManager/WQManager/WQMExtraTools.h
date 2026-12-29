@@ -3,8 +3,8 @@
 //  WQManager
 //
 //  Features ported from WQFiles (GPL-3.0) at the user's selection:
-//  text/plist editing, ZIP compress/extract, clear app data, app bundle browsing and blobswap sandbox
-//  tokens. GPL-3.0, same as the rest of the app.
+//  text/plist editing, ZIP compress/extract, clear app data and app bundle browsing.
+//  GPL-3.0, same as the rest of the app.
 //
 
 #import <UIKit/UIKit.h>
@@ -13,22 +13,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// YES when an imported blobswap token covers path, so wq_grant can skip
-/// the worse_query round trip (token first, worse_query for the rest).
-BOOL wqm_token_covers_path(NSString *path);
-
 @interface WQMExtraTools : NSObject
-
-#pragma mark Sandbox token (blobswap)
-/// Re-consumes saved tokens; call once at launch.
-+ (void)consumeSavedTokens;
-+ (NSUInteger)savedTokenCount;
-/// Imports tokens from the pasteboard (one per line). Returns how many
-/// were consumed successfully.
-+ (NSUInteger)importTokensFromPasteboard;
-+ (void)clearSavedTokens;
-+ (NSArray<NSString *> *)tokenCoveredRoots;
-+ (BOOL)tokenPermissionResidual;
 
 #pragma mark ZIP
 + (void)compressPaths:(NSArray<NSString *> *)paths

@@ -7,7 +7,6 @@
 #import "WQMTrashViewController.h"
 #import "WQMTrashStore.h"
 #import "WQMTheme.h"
-#import "WQMAccessViewController.h"
 #import "WQMTextDocumentViewController.h"
 #import "WQMExtraTools.h"
 #import "WQMAlertPresenter.h"
@@ -97,8 +96,7 @@
 @end
 
 typedef NS_ENUM(NSInteger, WQMSettingsRow) {
-    WQMSettingsRowAccess = 0,
-    WQMSettingsRowIconSource,
+    WQMSettingsRowIconSource = 0,
     WQMSettingsRowIndex,
     WQMSettingsRowStorage,
     WQMSettingsRowCleanInvalid,
@@ -107,7 +105,7 @@ typedef NS_ENUM(NSInteger, WQMSettingsRow) {
 };
 
 typedef NS_ENUM(NSInteger, WQMSettingsSection) {
-    WQMSettingsSectionPermissionIcon = 0,
+    WQMSettingsSectionIcon = 0,
     WQMSettingsSectionStorage,
     WQMSettingsSectionCleanup,
 };
@@ -407,7 +405,7 @@ static NSArray<NSArray<NSNumber *> *> *WQMSettingsSections(void)
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         sections = @[
-            @[@(WQMSettingsRowAccess), @(WQMSettingsRowIconSource)],
+            @[@(WQMSettingsRowIconSource)],
             @[@(WQMSettingsRowStorage), @(WQMSettingsRowTrash)],
             @[@(WQMSettingsRowIndex), @(WQMSettingsRowCleanInvalid), @(WQMSettingsRowPruneSafety)],
         ];
@@ -762,7 +760,7 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section
 {
     switch ((WQMSettingsSection)section) {
-        case WQMSettingsSectionPermissionIcon: return WQML(@"SETTINGS_SECTION_PERMISSION_ICON", @"权限与图标");
+        case WQMSettingsSectionIcon: return WQML(@"SETTINGS_SECTION_ICON", @"图标");
         case WQMSettingsSectionStorage: return WQML(@"SETTINGS_SECTION_STORAGE_ONLY", @"存储");
         case WQMSettingsSectionCleanup: return WQML(@"SETTINGS_SECTION_CLEANUP", @"清理");
     }
@@ -806,11 +804,6 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
     BOOL selectable = YES;
     cell.accessibilityIdentifier = nil;
     switch (row) {
-        case WQMSettingsRowAccess:
-            title = WQML(@"TOKEN_TITLE", @"令牌 Token");
-            symbol = @"stethoscope";
-            cell.accessibilityIdentifier = @"settings.access";
-            break;
         case WQMSettingsRowIconSource: {
             title = WQML(@"ICON_SOURCE_TITLE", @"图标订阅源");
             symbol = @"link";
@@ -852,7 +845,7 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
 - (void)clearIndexTapped
 {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"清除全部缓存？"
-                                                                   message:@"应用索引、图标与图标源、容器扫描与总览、LaunchServices、常用路径检查等缓存全部清掉，下次使用时重新生成。Token、设置和最近输入不清。"
+                                                                   message:@"应用索引、图标与图标源、容器扫描与总览、LaunchServices、常用路径检查等缓存全部清掉，下次使用时重新生成。设置和最近输入不清。"
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:WQML(@"CANCEL", @"取消") style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:@"确认清除" style:UIAlertActionStyleDestructive
@@ -862,7 +855,7 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
         // container scan + identifier map + labels, container
         // overview snapshot, LaunchServices snapshot and its
         // remembered location/miss, common-paths preset check.
-        // User data stays: tokens, settings, recent inputs, icon
+        // User data stays: settings, recent inputs, icon
         // source URLs, scan-size history.
         [WQMAppCache clear];
         [WQMAppIconService clearCache];
@@ -894,9 +887,6 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
     WQMSettingsRow row = [self rowAtIndexPath:indexPath];
     UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
     switch (row) {
-        case WQMSettingsRowAccess:
-            [self.navigationController pushViewController:[WQMAccessViewController new] animated:YES];
-            return;
         case WQMSettingsRowIconSource:
             [self.navigationController pushViewController:[WQMIconSourceViewController new]
                                                  animated:YES];
@@ -1037,4 +1027,3 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
 }
 
 @end
-
