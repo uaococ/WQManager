@@ -1349,6 +1349,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     }
     WQMOperationRecord *record = [WQMOperationStore beginOperation:WQMOperationKindDeleteFiles
                                                  bundleIdentifier:_app.bundleIdentifier ?: @""];
+    record.targetsAppDataContainer = WQMPathIsInAppDataContainer(path);
     [WQMOperationStore updateRecord:record];
 
     __weak typeof(self) weakSelf = self;

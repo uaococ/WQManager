@@ -5,6 +5,7 @@
 
 #import "WQMAuditFileDeleter.h"
 #import "WQAccess.h"
+#import "WQMDataRefresh.h"
 #import "WQMFileAudit.h"
 #import "WQMAlertPresenter.h"
 #import "WQMFileCopy.h"
@@ -72,6 +73,7 @@
     }
     WQMOperationRecord *record = [WQMOperationStore beginOperation:WQMOperationKindDeleteFiles
                                                  bundleIdentifier:file.bundleIdentifier ?: @""];
+    record.targetsAppDataContainer = WQMPathIsInAppDataContainer(file.absolutePath);
     [WQMOperationStore updateRecord:record];
     NSString *path = file.absolutePath;
     __weak typeof(self) weakSelf = self;

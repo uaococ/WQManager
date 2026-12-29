@@ -38,6 +38,8 @@ typedef NS_ENUM(NSInteger, WQMOperationStatus) {
 @property (nonatomic) WQMOperationKind kind;
 @property (nonatomic) WQMOperationStatus status;
 @property (nonatomic, copy) NSString *bundleIdentifier;
+/// For DeleteFiles, whether the path belongs to an App data container.
+@property (nonatomic) BOOL targetsAppDataContainer;
 
 @end
 

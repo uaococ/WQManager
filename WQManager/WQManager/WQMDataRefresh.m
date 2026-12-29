@@ -6,6 +6,19 @@
 @property (nonatomic, readwrite) BOOL requiresFullReload;
 @end
 
+BOOL WQMPathIsInAppDataContainer(NSString *path)
+{
+    if (!path.length) return NO;
+    NSString *normalized = path.stringByStandardizingPath;
+    while (normalized.length > 1 && [normalized hasSuffix:@"/"])
+        normalized = [normalized substringToIndex:normalized.length - 1];
+    if ([normalized hasPrefix:@"/var/"])
+        normalized = [@"/private" stringByAppendingString:normalized];
+    static NSString *const root = @"/private/var/mobile/Containers/Data/Application";
+    return [normalized isEqualToString:root] ||
+           [normalized hasPrefix:[root stringByAppendingString:@"/"]];
+}
+
 @implementation WQMDataRefreshPlan
 
 
@@ -48,9 +61,13 @@
             }
             break;
         case WQMOperationKindDeleteFiles:
-            // 文件只是移进回收站：容器里少了它，设备可用空间没变。
+            // The trash view changes for every delete; only App-container
+            // paths affect the App index. Unknown container ownership keeps
+            // the full-scan fallback through an empty bundleIdentifier.
             if (terminal) {
-                plan.scope |= WQMDataRefreshScopeAppData | WQMDataRefreshScopeTrash;
+                plan.scope |= WQMDataRefreshScopeTrash;
+                if (record.targetsAppDataContainer)
+                    plan.scope |= WQMDataRefreshScopeAppData;
             }
             break;
         case WQMOperationKindRestoreFiles:

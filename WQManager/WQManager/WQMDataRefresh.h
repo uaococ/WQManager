@@ -25,6 +25,8 @@ typedef NS_OPTIONS(NSUInteger, WQMDataRefreshScope) {
     WQMDataRefreshScopeStorage = 1 << 3,
 };
 
+FOUNDATION_EXPORT BOOL WQMPathIsInAppDataContainer(NSString *path);
+
 @interface WQMDataRefreshPlan : NSObject
 
 /// 受影响的 Bundle ID，去重并保持记录顺序。空数组表示没有具体 App。
