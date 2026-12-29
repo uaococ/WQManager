@@ -4,7 +4,6 @@
 #import "WQMLanguageManager.h"
 #import "WQMTheme.h"
 
-
 /// The paste/clear rows, styled like the Settings first level: a small
 /// symbol centred in a disc, then the title. The card here is white
 /// (surface), so the disc takes the soft grey the Settings rows use,
