@@ -13,8 +13,7 @@
 #import "WQMPathBarView.h"
 #import "WQMOperationStore.h"
 #import "WQMDataRefresh.h"
-#import "WQMTrashStore.h"
-#import "WQMSafeTrashMover.h"
+#import "WQMFileCopy.h"
 #import "WQMLongOperationBanner.h"
 #import "WQMAlertPresenter.h"
 #import "WQMFilePreviewViewController.h"
@@ -24,6 +23,8 @@
 #import "WQMFileExport.h"
 #import "WQMExtraTools.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <errno.h>
+#include <string.h>
 
 @interface WQMSpaceLensViewController () <UITableViewDataSource, UITableViewDelegate,
                                               UIGestureRecognizerDelegate, UISearchBarDelegate,
@@ -1315,77 +1316,36 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 
 - (void)confirmDeletionOfChild:(NSDictionary<NSString *, id> *)child
 {
-    NSString *level = [self pathForChild:child].stringByDeletingLastPathComponent;
-    if (!level.length) return;
+    NSString *path = [self pathForChild:child];
+    NSString *level = path.stringByDeletingLastPathComponent;
+    NSString *name = child[WQChildNameKey];
+    if (!path.length || !level.length || !name.length) return;
     if ([self writeRefusedForPath:level]) {
         [self presentMessage:WQML(@"LENS_DELETE", @"删除")
                         body:WQML(@"BROWSER_WRITE_REFUSED", @"这个位置不允许写入。")];
         return;
     }
-    // No confirmation dialogs: delete straight into the bin (restorable
-    // there) and say so with the top toast when it lands.
-    WQMSafeTrashItem *item = [self captureChildForTrash:child level:level];
-    if (!item) return;
-    [self moveToTrash:item level:level];
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:[NSString stringWithFormat:
+            WQML(@"LENS_DELETE_CONFIRM_TITLE", @"删除“%@”？"), name]
+                         message:WQML(@"LENS_DELETE_CONFIRM_BODY", @"彻底删除，不能还原。")
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:WQML(@"CANCEL", @"取消")
+                                              style:UIAlertActionStyleCancel handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction actionWithTitle:WQML(@"LENS_DELETE", @"删除")
+                                              style:UIAlertActionStyleDestructive
+                                            handler:^(__unused UIAlertAction *action) {
+        [weakSelf deletePath:path name:name level:level];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
-/// The container exactly as the scan recorded it. Nil when its identity was
-/// never established, in which case nothing may leave it.
-- (nullable WQMSafeTrashContainer *)trashContainer
+- (void)deletePath:(NSString *)path name:(NSString *)name level:(NSString *)level
 {
-    if (!_app) {
-        // Arbitrary standalone path or a shared container: the folder
-        // this page was opened at is the container, its identity captured
-        // now like a shared container's.
-        return [WQMSafeTrashContainer captureAtPath:_standaloneRootPath
-                                         identifier:nil
-                           runningBundleIdentifiers:@[]];
-    }
-    if (!_app.accessAvailable || !_app.identityKnown || !_app.bundleIdentifier.length ||
-        !_app.containerPath.length) return nil;
-    NSString *identifier = _app.bundleIdentifier;
-    return [[WQMSafeTrashContainer alloc] initWithPath:_app.containerPath
-                                                device:_app.containerDevice
-                                                 inode:_app.containerInode
-                                            identifier:identifier
-                              runningBundleIdentifiers:@[_app.bundleIdentifier]];
-}
-
-- (nullable WQMSafeTrashItem *)captureChildForTrash:(NSDictionary<NSString *, id> *)child
-                                              level:(NSString *)level
-{
-    WQMSafeTrashContainer *container = [self trashContainer];
-    NSString *name = child[WQChildNameKey];
-    if (!container || !level.length || !name.length) return nil;
-    NSArray<WQMSafeTrashItem *> *items = [WQMSafeTrashMover captureItemsNamed:@[name] inLevel:level container:container];
-    WQMSafeTrashItem *item = items.firstObject;
-    item.bytes = [child[WQChildBytesKey] unsignedLongLongValue];
-    return item;
-}
-
-- (void)moveToTrash:(WQMSafeTrashItem *)item level:(NSString *)level
-{
-    WQMSafeTrashContainer *container = [self trashContainer];
-    if (!container) {
-        [self presentMessage:WQML(@"LENS_DELETE", @"删除")
-                        body:[WQMSafeTrashMover failureSummaryForOutcomes:@[@(WQMSafeTrashOutcomeContainerChanged)]]];
-        return;
-    }
-    if (![WQMLongOperationBanner startOperationWithTitle:WQML(@"TRASH_MOVING", @"正在移入回收站…")
+    if (![WQMLongOperationBanner startOperationWithTitle:WQML(@"LENS_DELETING", @"正在删除…")
                                                   status:nil cancelHandler:nil]) {
         return;
-    }
-    NSArray<NSDictionary *> *planned = item.captured
-        ? @[[item manifestEntryForContainer:container]] : @[];
-    NSString *trash = nil;
-    if (planned.count) {
-        trash = [WQMTrashStore prepareSessionForLevel:level source:level items:planned];
-        if (!trash) {
-            [WQMLongOperationBanner.shared hide];
-            [self presentMessage:WQML(@"LENS_DELETE", @"删除")
-                            body:WQML(@"TRASH_PREPARE_FAILED", @"无法保存还原信息，项目未移动。请检查可用空间。")];
-            return;
-        }
     }
     WQMOperationRecord *record = [WQMOperationStore beginOperation:WQMOperationKindDeleteFiles
                                                  bundleIdentifier:_app.bundleIdentifier ?: @""];
@@ -1393,15 +1353,14 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSArray<NSNumber *> *outcomes = trash
-            ? [WQMSafeTrashMover moveItems:@[item] fromContainer:container intoSession:trash]
-            : @[@(WQMSafeTrashOutcomeItemChanged)];
-        BOOL removed = outcomes.firstObject.integerValue == WQMSafeTrashOutcomeMoved;
-        NSString *summary = [WQMSafeTrashMover failureSummaryForOutcomes:outcomes];
-        if (trash && !removed) [WQMTrashStore discardEmptySessionAtPath:trash];
+        BOOL borrowed = wq_grant_acquire(level);
+        int failure = 0;
+        BOOL removed = WQMDeleteItemAtPath(path, &failure);
+        if (borrowed) wq_grant_release(level);
         dispatch_async(dispatch_get_main_queue(), ^{
             [WQMLongOperationBanner.shared hide];
-            record.status = removed ? WQMOperationStatusSuccess : WQMOperationStatusFailure;
+            record.status = removed ? WQMOperationStatusSuccess
+                                    : WQMOperationStatusFailure;
             [WQMOperationStore updateRecord:record];
 
             __strong typeof(weakSelf) self = weakSelf;
@@ -1418,7 +1377,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
                 shownCount = shown.count;
                 for (NSUInteger i = 0; i < shown.count; i++) {
                     NSDictionary<NSString *, id> *child = shown[i];
-                    if (![item.displayName isEqualToString:child[WQChildNameKey] ?: @""]) continue;
+                    if (![name isEqualToString:child[WQChildNameKey] ?: @""]) continue;
                     if (self->_searchQuery.length &&
                         ![[self pathForChild:child].stringByDeletingLastPathComponent
                             isEqualToString:level]) continue;
@@ -1430,7 +1389,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
             if ([[self currentPath] isEqualToString:level]) source = self->_children ?: source;
             NSMutableArray<NSDictionary<NSString *, id> *> *kept = [NSMutableArray new];
             for (NSDictionary<NSString *, id> *child in source) {
-                if (!removed || ![item.displayName isEqualToString:child[WQChildNameKey] ?: @""]) [kept addObject:child];
+                if (!removed || ![name isEqualToString:child[WQChildNameKey] ?: @""]) [kept addObject:child];
             }
             if (level.length) self->_cache[level] = kept;
             if ([[self currentPath] isEqualToString:level]) self->_children = kept;
@@ -1441,7 +1400,7 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
                 for (NSDictionary<NSString *, id> *child in self->_searchResults) {
                     NSString *parent = [self pathForChild:child].stringByDeletingLastPathComponent;
                     if ([parent isEqualToString:level] &&
-                        [item.displayName isEqualToString:child[WQChildNameKey] ?: @""]) continue;
+                        [name isEqualToString:child[WQChildNameKey] ?: @""]) continue;
                     [keptResults addObject:child];
                 }
                 self->_searchResults = keptResults;
@@ -1453,10 +1412,10 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
                     self->_footnoteLabel.hidden = NO;
                     self->_footnoteLabel.text = WQML(@"LENS_EMPTY", @"这个目录是空的。");
                 }
-                NSIndexPath *path = [NSIndexPath indexPathForRow:(NSInteger)deletedRow
-                                                       inSection:0];
+                NSIndexPath *indexPath = [NSIndexPath indexPathForRow:(NSInteger)deletedRow
+                                                            inSection:0];
                 void (^update)(void) = ^{
-                    [self->_tableView deleteRowsAtIndexPaths:@[path]
+                    [self->_tableView deleteRowsAtIndexPaths:@[indexPath]
                                             withRowAnimation:UITableViewRowAnimationFade];
                 };
                 if (WQMTheme.shouldReduceMotion) {
@@ -1474,12 +1433,13 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
             }
             if (removed) {
                 [WQMTheme notifyHaptic:UINotificationFeedbackTypeSuccess];
-                [WQMAlertPresenter showToast:WQML(@"LENS_TRASH_RESULT_TITLE", @"已移入回收站")];
+                [WQMAlertPresenter showToast:WQML(@"LENS_DELETED", @"已删除")];
                 return;
             }
             [self presentMessage:WQML(@"LENS_DELETE", @"删除")
-                            body:summary ?: [NSString stringWithFormat:WQML(@"LENS_DELETE_FAILED", @"%lu 项未能删除"),
-                                             (unsigned long)1]];
+                            body:[NSString stringWithFormat:
+                                  WQML(@"LENS_DELETE_FAILED_REASON", @"删除失败：%@"),
+                                  [NSString stringWithUTF8String:strerror(failure ?: EIO)] ?: @""]];
         });
     });
 }

@@ -473,8 +473,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 {
     if (!file) return;
     if (!_deleter) {
-        _deleter = [[WQMAuditFileDeleter alloc] initWithAppsByBundle:_appsByBundle
-                                                           presenter:self];
+        _deleter = [[WQMAuditFileDeleter alloc] initWithPresenter:self];
     }
     __weak typeof(self) weakSelf = self;
     [_deleter deleteFile:file completion:^(NSSet<NSString *> *removedPaths) {
@@ -1270,7 +1269,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
     [self openFolderForFile:file];
 }
 
-/// Swipe left: delete straight into the recycle bin, no confirmation. The
+/// Swipe left: delete, after the deleter's confirmation. The
 /// deleter says so with the toast and haptic when it lands. A row with no
 /// access gets no swipe, matching its disabled long-press delete.
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
@@ -1298,7 +1297,7 @@ static void WQMSearchPress(UIView *view, BOOL pressed, CGFloat scale)
 }
 
 /// Long press on a match: copy always, cut / rename only when the source may
-/// be written, delete into the recycle bin last. The empty row gets no menu.
+/// be written, delete last. The empty row gets no menu.
 - (UIContextMenuConfiguration *)tableView:(UITableView *)tableView
     contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
                                         point:(CGPoint)point

@@ -1,4 +1,5 @@
 #import "WQMFileCopy.h"
+#import "WQAccess.h"
 #import "WQAppsSupport.h"
 #include <dirent.h>
 #include <errno.h>
@@ -116,6 +117,46 @@ BOOL WQMRemoveItemAtPath(NSString *path)
         removed = lstat(WQMExactPath(path), &st) != 0 && errno == ENOENT;
     }
     return removed;
+}
+
+BOOL WQMDeleteItemAtPath(NSString *path, int *errorOut)
+{
+    struct stat st;
+    if (lstat(WQMExactPath(path), &st) != 0) {
+        if (errno == ENOENT) return YES;
+        if (errorOut) *errorOut = errno;
+        return NO;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        if (unlink(WQMExactPath(path)) == 0 || errno == ENOENT) return YES;
+        if (errorOut) *errorOut = errno;
+        return NO;
+    }
+    BOOL borrowed = wq_grant_acquire(path);
+    DIR *dir = opendir(WQMExactPath(path));
+    if (!dir) {
+        int failure = errno;
+        if (borrowed) wq_grant_release(path);
+        if (failure == ENOENT) return YES;
+        if (errorOut) *errorOut = failure;
+        return NO;
+    }
+    int failure = 0;
+    struct dirent *entry;
+    errno = 0;
+    while ((entry = readdir(dir)) != NULL) {
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+        NSString *name = [NSString stringWithUTF8String:entry->d_name];
+        if (!name.length) { failure = EINVAL; break; }
+        if (!WQMDeleteItemAtPath([path stringByAppendingPathComponent:name], &failure)) break;
+        errno = 0;
+    }
+    if (!failure && errno) failure = errno;
+    closedir(dir);
+    if (!failure && rmdir(WQMExactPath(path)) != 0 && errno != ENOENT) failure = errno;
+    if (borrowed) wq_grant_release(path);
+    if (failure && errorOut) *errorOut = failure;
+    return !failure;
 }
 
 BOOL WQMCopyItemVerified(NSString *sourcePath, NSString *stagePath, int *errorOut)

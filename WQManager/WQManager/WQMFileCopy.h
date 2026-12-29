@@ -27,6 +27,12 @@ FOUNDATION_EXPORT BOOL WQMCopyItemVerified(NSString *sourcePath, NSString *stage
 /// afterwards (already gone counts as removed).
 FOUNDATION_EXPORT BOOL WQMRemoveItemAtPath(NSString *path);
 
+/// Deletes the item at `path` for good: a symlink is unlinked itself, never
+/// followed; a folder goes with everything inside it, borrowing each
+/// folder's sandbox grant on the way down. Already gone counts as deleted.
+/// On failure *errorOut, when given, carries the errno.
+FOUNDATION_EXPORT BOOL WQMDeleteItemAtPath(NSString *path, int *_Nullable errorOut);
+
 /// `path` as the bytes the file system is given, every name exactly as the string holds it.
 ///
 /// -fileSystemRepresentation rewrites composed characters (é, 한, が) as a base character
