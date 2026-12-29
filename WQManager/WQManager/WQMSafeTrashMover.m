@@ -155,6 +155,14 @@ static BOOL WQMSafeTrashNeedsGrant(NSString *path)
                                            inLevel:(NSString *)level
                                          container:(WQMSafeTrashContainer *)container
 {
+    // Recording the items reads inside their own folder: borrow that
+    // folder's grant first, as export and paste do for their source
+    // folder. The container root's grant alone need not reach a level
+    // below it, and an unseen item would be recorded as uncaptured and
+    // later misreported as changed. A failed borrow does not stop the
+    // capture; the stat itself reports the real failure.
+    BOOL borrowed = level.length && WQMSafeTrashNeedsGrant(level) &&
+        wq_grant_acquire(level);
     NSMutableArray<WQMSafeTrashItem *> *items = [NSMutableArray arrayWithCapacity:names.count];
     WQMSafeTrashOutcome ignored = WQMSafeTrashOutcomeMoved;
     int root = [self openContainer:container checkLabel:NO outcome:&ignored];
@@ -174,6 +182,7 @@ static BOOL WQMSafeTrashNeedsGrant(NSString *path)
         [items addObject:item];
     }
     if (parent >= 0) close(parent);
+    if (borrowed) wq_grant_release(level);
     return items;
 }
 
@@ -231,29 +240,7 @@ static BOOL WQMSafeTrashNeedsGrant(NSString *path)
     return WQMSafeTrashOutcomeMoved;
 }
 
-/// The copy reads the item and finally removes it, both inside its own
-/// folder: borrow that folder's grant for the whole leg, as writes ask for
-/// the file's own folder first (a container-root grant alone need not reach
-/// a file levels below it). A failed borrow does not stop the leg; the copy
-/// itself reports the real failure.
-+ (WQMSafeTrashOutcome)copyItem:(WQMSafeTrashItem *)item
-                     fromParent:(int)parent
-                           leaf:(NSString *)leaf
-                      toSession:(int)session
-                    sessionPath:(NSString *)sessionPath
-{
-    NSString *folder = item.originalPath.stringByDeletingLastPathComponent;
-    BOOL borrowed = folder.length && wq_grant_acquire(folder);
-    WQMSafeTrashOutcome outcome = [self copyItemWithFolderGrantHeld:item
-                                                          fromParent:parent
-                                                                leaf:leaf
-                                                           toSession:session
-                                                         sessionPath:sessionPath];
-    if (borrowed) wq_grant_release(folder);
-    return outcome;
-}
-
-+ (WQMSafeTrashOutcome)moveItem:(WQMSafeTrashItem *)item
++ (WQMSafeTrashOutcome)moveItemWithFolderGrantHeld:(WQMSafeTrashItem *)item
                   fromContainer:(WQMSafeTrashContainer *)container
                       toSession:(int)session
                     sessionPath:(NSString *)sessionPath
@@ -288,8 +275,8 @@ static BOOL WQMSafeTrashNeedsGrant(NSString *path)
                      session, item.storedName.fileSystemRepresentation, RENAME_EXCL) != 0) {
         int err = errno;
         if (err == EXDEV) {
-            outcome = [self copyItem:item fromParent:parent leaf:leaf
-                           toSession:session sessionPath:sessionPath];
+            outcome = [self copyItemWithFolderGrantHeld:item fromParent:parent leaf:leaf
+                                              toSession:session sessionPath:sessionPath];
             close(parent);
             return outcome;
         }
@@ -300,6 +287,27 @@ static BOOL WQMSafeTrashNeedsGrant(NSString *path)
     WQSyncDirectory(parent);
     close(parent);
     return WQMSafeTrashOutcomeMoved;
+}
+
+/// The move stats, renames, copies and finally removes the item, all
+/// inside its own folder: borrow that folder's grant for the whole move,
+/// as export and paste do for their source folder (a container-root
+/// grant alone need not reach an item levels below it). A failed borrow
+/// does not stop the move; the move itself reports the real failure.
++ (WQMSafeTrashOutcome)moveItem:(WQMSafeTrashItem *)item
+                  fromContainer:(WQMSafeTrashContainer *)container
+                      toSession:(int)session
+                    sessionPath:(NSString *)sessionPath
+{
+    NSString *folder = item.originalPath.stringByDeletingLastPathComponent;
+    BOOL borrowed = folder.length && WQMSafeTrashNeedsGrant(folder) &&
+        wq_grant_acquire(folder);
+    WQMSafeTrashOutcome outcome = [self moveItemWithFolderGrantHeld:item
+                                                      fromContainer:container
+                                                          toSession:session
+                                                        sessionPath:sessionPath];
+    if (borrowed) wq_grant_release(folder);
+    return outcome;
 }
 
 + (NSArray<NSNumber *> *)moveItems:(NSArray<WQMSafeTrashItem *> *)items
