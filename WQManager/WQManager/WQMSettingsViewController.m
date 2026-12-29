@@ -652,8 +652,7 @@ static UIImage *WQMSettingsAppIcon(NSString *name)
     // Short version stamped by CI (0.7.3.1, .2, ...); shown as packaged.
     NSDictionary *info = NSBundle.mainBundle.infoDictionary;
     NSString *version = info[@"CFBundleShortVersionString"] ?: @"0.1";
-    NSString *build = info[@"CFBundleVersion"] ?: @"1";
-    _versionText = [NSString stringWithFormat:@"%@ (%@)", version, build];
+    _versionText = version;
 
     _overview = [[WQMSettingsOverviewView alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 190)];
     [_overview setVersionText:[NSString stringWithFormat:@"%@ %@", WQML(@"VERSION", @"版本"), _versionText]];
