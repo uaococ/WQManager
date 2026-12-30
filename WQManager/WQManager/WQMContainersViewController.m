@@ -461,7 +461,6 @@ static NSString *WQMContainersEntrySizeText(WQMContainerEntry *entry)
 
 @implementation WQMContainersViewController {
     UILabel *_totalLabel;
-    WQMMotionCounter *_totalCounter;
     NSArray<WQMContainerSectionHeader *> *_sectionHeaders;
     UIView *_emptyFooter;
     NSMutableIndexSet *_expandedSections;
@@ -485,7 +484,6 @@ static NSString *WQMContainersEntrySizeText(WQMContainerEntry *entry)
     // Grouped keeps the section headers in the flow instead of pinning them over the rows.
     if ((self = [super initWithStyle:UITableViewStyleGrouped])) {
         _expandedSections = [NSMutableIndexSet new];
-        _totalCounter = [WQMMotionCounter new];
     }
     return self;
 }
@@ -623,7 +621,6 @@ static NSString *WQMContainersEntrySizeText(WQMContainerEntry *entry)
             self->_rowsEntered = 0;
             [self.tableView reloadData];
             [self updateHeader];
-            [self playSummaryEntranceCountingFrom:first ? 0 : -1];
         });
     }];
 }
@@ -853,27 +850,6 @@ static NSString *WQMContainersEntrySizeText(WQMContainerEntry *entry)
                                  verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
     container.frame = CGRectMake(0, 0, width, ceil(size.height));
     self.tableView.tableHeaderView = container;
-}
-
-/// The total counts up. `from` below zero leaves the total as it is.
-- (void)playSummaryEntranceCountingFrom:(double)from
-{
-    if (WQMTheme.shouldReduceMotion || from < 0) return;
-    [self.tableView layoutIfNeeded];
-    NSString *formatted = WQMFormatBytes([self.overview knownBytesOfKind:WQMContainerKindSharedGroup]);
-    NSRange space = [formatted rangeOfCharacterFromSet:NSCharacterSet.whitespaceCharacterSet options:NSBackwardsSearch];
-    if (space.location == NSNotFound) return;
-    NSString *unit = [formatted substringFromIndex:space.location];
-    NSString *numberText = [formatted substringToIndex:space.location];
-    double target = [[numberText stringByReplacingOccurrencesOfString:@"," withString:@""] doubleValue];
-    if (target <= 0) return;
-    BOOL whole = [numberText rangeOfString:@"."].location == NSNotFound;
-    UILabel *label = _totalLabel;
-    [_totalCounter countFrom:0 to:target duration:0.9 update:^(double value, BOOL finished) {
-        NSString *text = finished ? formatted
-            : [[NSString stringWithFormat:whole ? @"%.0f" : @"%.2f", value] stringByAppendingString:unit];
-        label.attributedText = WQMContainersSizeText(text, 1);
-    }];
 }
 
 #pragma mark - Section headers

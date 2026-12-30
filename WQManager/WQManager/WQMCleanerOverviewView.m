@@ -12,12 +12,6 @@
     UILabel *_selectionLabel;
     UIStackView *_tokens;
     UIStackView *_listHeader;
-    WQMMotionCounter *_pickedCounter;
-    WQMMotionCounter *_totalCounter;
-    double _pickedShown;
-    double _pickedTarget;
-    double _totalShown;
-    double _totalTarget;
     NSString *_centerCaption;
     BOOL _cleaning;
     /// Which apps each segment of the ring stands for, and the bytes of the whole ring.
@@ -38,10 +32,6 @@
         _ring.accessibilityIdentifier = @"cleaner.ring";
         _captionLabel = [self labelWithFont:WQMScaledFont(13, UIFontWeightRegular, UIFontTextStyleFootnote, 24) color:UIColor.secondaryLabelColor];
         _totalLabel = [self labelWithFont:WQMMotionTabularFont(WQMScaledFont(26, UIFontWeightBold, UIFontTextStyleTitle1, 44)) color:UIColor.labelColor];
-        _pickedCounter = [WQMMotionCounter new];
-        _totalCounter = [WQMMotionCounter new];
-        _pickedTarget = -1;
-        _totalTarget = -1;
         _centerCaption = WQML(@"CLEAN_PICKED", @"已选");
         _countLabel = [self labelWithFont:WQMScaledFont(13.5, UIFontWeightSemibold, UIFontTextStyleSubheadline, 26) color:UIColor.labelColor];
         UIStackView *summary = [[UIStackView alloc] initWithArrangedSubviews:@[_captionLabel, _totalLabel, _countLabel]];
@@ -174,13 +164,6 @@
     BOOL hasAny = ringItems.count > 0;
     NSString *pickedText = WQMFormatBytes(picked);
     _captionLabel.text = WQML(@"RECLAIMABLE", @"可清理空间");
-    if (!hasAny) {
-        // Nothing to count: the figures are words or zero, set at once.
-        [_pickedCounter stop];
-        [_totalCounter stop];
-        _pickedShown = _totalShown = 0;
-        _pickedTarget = _totalTarget = -1;
-    }
     if (scanning && !hasAny) {
         _totalLabel.text = WQML(@"CLEAN_SCANNING_SHORT", @"正在扫描…");
         _countLabel.text = status;
@@ -190,11 +173,10 @@
         _countLabel.text = status.length ? status : WQML(@"CLEAN_NO_ELIGIBLE_CACHES", @"没有可清理的 App 缓存");
         [_ring setCenterText:WQMFormatBytes(0) caption:WQML(@"CLEAN_PICKED", @"已选")];
     } else {
-        BOOL animated = self.animatesChanges && self.window && !WQMTheme.shouldReduceMotion;
         _countLabel.text = [NSString stringWithFormat:WQML(@"CLEAN_PICKED_APPS", @"已选 %lu 个 App · 共 %lu 个"),
                             (unsigned long)pickedCount, (unsigned long)eligible.count];
-        [self countPickedTo:(double)picked duration:0.52 animated:animated];
-        [self countTotalTo:(double)total duration:0.52 animated:animated];
+        [_ring setCenterText:pickedText caption:_centerCaption];
+        _totalLabel.text = WQMFormatBytes(total);
     }
 
     // The ring and legend: the three apps with the most to clean, then the rest.
@@ -264,47 +246,6 @@
 
 #pragma mark Figures
 
-/// The centre of the ring: straight to its value, or counting there from what is on screen.
-- (void)countPickedTo:(double)target duration:(NSTimeInterval)duration animated:(BOOL)animated
-{
-    if (target == _pickedTarget && _pickedCounter.running) return;
-    _pickedTarget = target;
-    WQMCleanRingView *ring = _ring;
-    if (!animated || target == _pickedShown) {
-        [_pickedCounter stop];
-        _pickedShown = target;
-        [ring setCenterText:WQMFormatBytes((unsigned long long)target) caption:_centerCaption];
-        return;
-    }
-    __weak typeof(self) weakSelf = self;
-    [_pickedCounter countFrom:_pickedShown to:target duration:duration update:^(double value, __unused BOOL finished) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        self->_pickedShown = value;
-        [ring setCenterText:WQMFormatBytes((unsigned long long)value) caption:self->_centerCaption];
-    }];
-}
-
-- (void)countTotalTo:(double)target duration:(NSTimeInterval)duration animated:(BOOL)animated
-{
-    if (target == _totalTarget && _totalCounter.running) return;
-    _totalTarget = target;
-    UILabel *label = _totalLabel;
-    if (!animated || target == _totalShown) {
-        [_totalCounter stop];
-        _totalShown = target;
-        label.text = WQMFormatBytes((unsigned long long)target);
-        return;
-    }
-    __weak typeof(self) weakSelf = self;
-    [_totalCounter countFrom:_totalShown to:target duration:duration update:^(double value, __unused BOOL finished) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        self->_totalShown = value;
-        label.text = WQMFormatBytes((unsigned long long)value);
-    }];
-}
-
 - (void)playEntrance
 {
     if (_cleaning || !self.window || WQMTheme.shouldReduceMotion) return;
@@ -312,17 +253,6 @@
     WQMMotionRiseIn(_listHeader, 0.56, 0.06);
     WQMMotionRiseIn(_tokens, 0.56, 0.12);
     [_ring drawIn];
-    double picked = _pickedTarget, total = _totalTarget;
-    if (picked >= 0) {
-        _pickedShown = 0;
-        _pickedTarget = -1;
-        [self countPickedTo:picked duration:0.95 animated:YES];
-    }
-    if (total >= 0) {
-        _totalShown = 0;
-        _totalTarget = -1;
-        [self countTotalTo:total duration:0.95 animated:YES];
-    }
 }
 
 #pragma mark Cleaning
@@ -337,11 +267,9 @@
 {
     _cleaning = YES;
     [_ring hideCompletion];
-    [_totalCounter stop];
-    BOOL animated = self.window && !WQMTheme.shouldReduceMotion;
-    // The centre turns from what is picked to what has been freed: it runs down to nothing first.
+    // The centre turns from what is picked to what has been freed.
     _centerCaption = WQML(@"CLEAN_FREED", @"已释放");
-    [self countPickedTo:0 duration:0.42 animated:animated];
+    [_ring setCenterText:WQMFormatBytes(0) caption:_centerCaption];
     [self setStageText:WQML(@"CLEAN_PROGRESS_TITLE", @"正在清理") ofLabel:_captionLabel];
     [self setStageText:[NSString stringWithFormat:@"1 / %lu", (unsigned long)count] ofLabel:_totalLabel];
     [self setStageText:name ?: @"" ofLabel:_countLabel];
@@ -369,12 +297,11 @@
         if (!bytes || !self->_ringTotal) return;
         [self->_ring shrinkSegmentAtIndex:index byFraction:(CGFloat)bytes / (CGFloat)self->_ringTotal duration:duration];
     }];
-    [self countPickedTo:(double)freed duration:duration animated:self.window && !WQMTheme.shouldReduceMotion];
+    [_ring setCenterText:WQMFormatBytes(freed) caption:_centerCaption];
 }
 
 - (void)finishCleaningFreed:(unsigned long long)freed cleaned:(NSUInteger)cleaned failed:(NSUInteger)failed
 {
-    [_pickedCounter stop];
     [_ring showCompletionAnimated:YES];
     [self setStageText:WQML(@"CLEAN_COMPLETE_TITLE", @"清理完成") ofLabel:_captionLabel];
     [self setStageText:WQMFormatBytes(freed) ofLabel:_totalLabel];
@@ -388,11 +315,7 @@
     if (!_cleaning) return;
     _cleaning = NO;
     [_ring hideCompletion];
-    [_pickedCounter stop];
-    [_totalCounter stop];
     _centerCaption = WQML(@"CLEAN_PICKED", @"已选");
-    _pickedShown = _totalShown = 0;
-    _pickedTarget = _totalTarget = -1;
 }
 
 @end

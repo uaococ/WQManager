@@ -101,14 +101,6 @@ FOUNDATION_EXPORT void WQMMotionPress(UIView *_Nullable view, BOOL pressed);
 /// The same font with digits of one width, so a figure that is counting does not push its neighbours about.
 FOUNDATION_EXPORT UIFont *WQMMotionTabularFont(UIFont *font);
 
-/// Counts a figure from one value to another, a frame at a time.
-@interface WQMMotionCounter : NSObject
-@property (nonatomic, readonly) BOOL running;
-- (void)countFrom:(double)from to:(double)to duration:(NSTimeInterval)duration
-           update:(void (^)(double value, BOOL finished))update;
-- (void)stop;
-@end
-
 /// The card at the top of a page: white with a hairline and a barely visible
 /// shadow, so it reads as the overview above the soft grey rows. Set the
 /// corner radius on its layer; it does not clip its subviews.
@@ -116,4 +108,3 @@ FOUNDATION_EXPORT UIFont *WQMMotionTabularFont(UIFont *font);
 @end
 
 NS_ASSUME_NONNULL_END
-

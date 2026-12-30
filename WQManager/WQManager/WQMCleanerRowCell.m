@@ -105,7 +105,6 @@
     WQMCleanRowPhase _phase;
     CALayer *_sweepHost;
     CAGradientLayer *_sweep;
-    WQMMotionCounter *_sizeCounter;
 }
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier
@@ -218,7 +217,6 @@
 
 - (void)configureWithItem:(WQMCleanItem *)item expanded:(BOOL)expanded interactive:(BOOL)interactive
 {
-    [_sizeCounter stop];
     _item = item;
     _expanded = expanded;
     _rowControl.accessibilityIdentifier = @"cleaner.item";
@@ -370,15 +368,11 @@
     [_sweep addAnimation:cross forKey:@"wqm.sweep"];
 }
 
-- (void)countSizeDownOver:(NSTimeInterval)duration
+- (void)updateSizeAfterCleaning
 {
-    if (WQMTheme.shouldReduceMotion || !self.window || !_item) return;
+    if (!_item) return;
     unsigned long long from = _item.bytes, cleaned = MIN(from, _item.selectedBytes);
-    __weak UILabel *label = _sizeLabel;
-    if (!_sizeCounter) _sizeCounter = [WQMMotionCounter new];
-    [_sizeCounter countFrom:(double)from to:(double)(from - cleaned) duration:duration update:^(double value, __unused BOOL finished) {
-        label.text = WQMFormatBytes((unsigned long long)value);
-    }];
+    _sizeLabel.text = WQMFormatBytes(from - cleaned);
 }
 
 - (void)playCheckChange
@@ -459,7 +453,6 @@
         view.transform = CGAffineTransformIdentity;
     }
     _phase = WQMCleanRowPhaseIdle;
-    [_sizeCounter stop];
     [_sweep removeAllAnimations];
     _sweepHost.hidden = YES;
     _card.layer.borderWidth = 0;

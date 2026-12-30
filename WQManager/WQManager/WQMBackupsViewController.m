@@ -41,9 +41,7 @@ static NSArray<UIColor *> *WQMBackupsSegmentColors(void)
 - (void)setLoading;
 /// The orange notice of an interrupted restore; nil hides it.
 - (void)setRecoverySummary:(nullable NSString *)summary;
-/// On, the usage and the count of backups count to a new value. Off until the first load is in.
-@property (nonatomic) BOOL animatesChanges;
-/// The card rises in, the figures count up and the bar grows.
+/// The card rises in and the bar grows.
 - (void)playEntrance;
 @end
 
@@ -57,19 +55,12 @@ static NSArray<UIColor *> *WQMBackupsSegmentColors(void)
     WQMSegmentBarView *_bar;
     UIStackView *_tiles;
     UILabel *_statusLabel;
-    WQMMotionCounter *_counter;
-    double _shownBytes;
-    double _shownCount;
-    double _targetBytes;
-    double _targetCount;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame
 {
     self = [super initWithFrame:frame];
     if (self) {
-        _counter = [WQMMotionCounter new];
-        _targetBytes = -1;
         [self buildBanner];
         [self buildCard];
         [self buildTiles];
@@ -269,9 +260,6 @@ static NSArray<UIColor *> *WQMBackupsSegmentColors(void)
 
 - (void)setLoading
 {
-    [_counter stop];
-    _shownBytes = _shownCount = 0;
-    _targetBytes = -1;
     _appsLabel.text = nil;
     [_bar setFractions:@[] colors:@[]];
     _valueLabel.attributedText = nil;
@@ -297,12 +285,6 @@ static NSArray<UIColor *> *WQMBackupsSegmentColors(void)
     // light grey as the free-space end of the home bar - and the empty
     // card has the same four rows as a filled one.
     if (!showsSplit) [_bar setFractions:@[] colors:@[]];
-    if (!count || !total) {
-        // Words or a bare count: nothing to count up.
-        [_counter stop];
-        _shownBytes = _shownCount = 0;
-        _targetBytes = -1;
-    }
     if (!count) {
         _valueLabel.attributedText = nil;
         _valueLabel.text = WQML(@"BACKUPS_EMPTY_TITLE", @"还没有备份");
@@ -313,8 +295,7 @@ static NSArray<UIColor *> *WQMBackupsSegmentColors(void)
         return;
     }
     if (total) {
-        [self countToBytes:(double)total count:(double)count duration:0.7
-                  animated:self.animatesChanges && self.window && !WQMTheme.shouldReduceMotion];
+        [self showBytes:(double)total count:(double)count];
         _valueLabel.accessibilityLabel = [NSString stringWithFormat:@"%@，%@", WQMFormatBytes(total), countText];
     } else {
         _valueLabel.attributedText = [self valueText:countText unit:nil];
@@ -356,30 +337,6 @@ static NSArray<UIColor *> *WQMBackupsSegmentColors(void)
     _statusLabel.accessibilityLabel = status;
 }
 
-/// The usage and the count of backups: straight to their values, or counting there together.
-- (void)countToBytes:(double)bytes count:(double)count duration:(NSTimeInterval)duration animated:(BOOL)animated
-{
-    if (bytes == _targetBytes && count == _targetCount && _counter.running) return;
-    _targetBytes = bytes;
-    _targetCount = count;
-    if (!animated || (bytes == _shownBytes && count == _shownCount)) {
-        [_counter stop];
-        _shownBytes = bytes;
-        _shownCount = count;
-        [self showBytes:bytes count:count];
-        return;
-    }
-    double fromBytes = _shownBytes, fromCount = _shownCount;
-    __weak typeof(self) weakSelf = self;
-    [_counter countFrom:0 to:1 duration:duration update:^(double progress, __unused BOOL finished) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        self->_shownBytes = fromBytes + (bytes - fromBytes) * progress;
-        self->_shownCount = fromCount + (count - fromCount) * progress;
-        [self showBytes:self->_shownBytes count:self->_shownCount];
-    }];
-}
-
 - (void)showBytes:(double)bytes count:(double)count
 {
     NSString *countText = [NSString stringWithFormat:WQML(@"BACKUP_GROUP_COUNT", @"%lu 份备份"), (unsigned long)llround(count)];
@@ -393,12 +350,6 @@ static NSArray<UIColor *> *WQMBackupsSegmentColors(void)
     for (UIView *piece in @[_banner, _card, _tiles]) {
         if (piece.isHidden) continue;
         WQMMotionRiseIn(piece, 0.56, order++ * 0.07);
-    }
-    if (_targetBytes > 0) {
-        double bytes = _targetBytes, count = _targetCount;
-        _shownBytes = _shownCount = 0;
-        _targetBytes = -1;
-        [self countToBytes:bytes count:count duration:0.95 animated:YES];
     }
     WQMMotionReveal(_bar, 0.9, 0.14);
     // The status line follows the bar.
@@ -634,7 +585,6 @@ static NSString *WQMBackupsItemKey(WQMBackupsItem *item)
 {
     // The overview lays out differently at accessibility sizes; rebuild it.
     _overview = [[WQMBackupsOverviewView alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 300)];
-    _overview.animatesChanges = _hasLoaded;
     [self configureOverviewActions];
     self.tableView.tableHeaderView = _overview;
     [self applyOverview];
@@ -681,8 +631,6 @@ static NSString *WQMBackupsItemKey(WQMBackupsItem *item)
             else [self rebuildItems];
             [self openPendingBundleIfNeeded];
             if (self->_entrancePending && self.view.window) [self playEntrance];
-            // From here on the usage counts to a new value.
-            self->_overview.animatesChanges = YES;
         });
     });
 }
@@ -760,8 +708,7 @@ static NSString *WQMBackupsItemKey(WQMBackupsItem *item)
 }
 
 /// The list is reloaded around new backups: rows that stay slide to make
-/// room, a row that left fades, each new backup drops in with a purple flash,
-/// and the total of its app swells for a moment.
+/// room, a row that left fades, and each new backup drops in with a purple flash.
 - (void)rebuildItemsShowingArrivals:(NSSet<NSString *> *)arrivals
 {
     UITableView *table = self.tableView;
@@ -785,10 +732,8 @@ static NSString *WQMBackupsItemKey(WQMBackupsItem *item)
     [table layoutIfNeeded];
 
     NSMutableSet<NSString *> *staying = [NSMutableSet new];
-    NSMutableSet<NSString *> *grown = [NSMutableSet new];
     for (WQMBackupsItem *item in _items) {
         [staying addObject:WQMBackupsItemKey(item)];
-        if (item.backup.path && [arrivals containsObject:item.backup.path]) [grown addObject:item.backup.bundleIdentifier ?: @""];
     }
     CGFloat reach = table.bounds.size.height;
     NSArray<NSIndexPath *> *visible = [table.indexPathsForVisibleRows sortedArrayUsingSelector:@selector(compare:)];
@@ -816,10 +761,6 @@ static NSString *WQMBackupsItemKey(WQMBackupsItem *item)
                 slide.timingFunction = WQMMotionEaseOutFunction();
                 [cell.layer addAnimation:slide forKey:nil];
             }
-        }
-        if (item.kind == WQMBackupsItemGroup && [grown containsObject:item.group.bundleIdentifier ?: @""] &&
-            [cell isKindOfClass:WQMBackupGroupHeaderCell.class]) {
-            [(WQMBackupGroupHeaderCell *)cell pulseSize];
         }
         order++;
     }

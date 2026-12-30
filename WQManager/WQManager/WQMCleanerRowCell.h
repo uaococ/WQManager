@@ -19,8 +19,8 @@ typedef NS_ENUM(NSInteger, WQMCleanRowPhase) {
 - (void)configureWithItem:(WQMCleanItem *)item expanded:(BOOL)expanded interactive:(BOOL)interactive;
 @property (nonatomic, readonly) WQMCleanCheckState checkState;
 - (void)setPhase:(WQMCleanRowPhase)phase animated:(BOOL)animated;
-/// The size counts down to what is left once the picked places are gone.
-- (void)countSizeDownOver:(NSTimeInterval)duration;
+/// The final size after the picked places are gone.
+- (void)updateSizeAfterCleaning;
 /// The check has just changed: it pops, and the size capsule gives a little.
 - (void)playCheckChange;
 - (void)playEntranceWithDelay:(NSTimeInterval)delay;

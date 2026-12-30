@@ -296,9 +296,6 @@ static const NSTimeInterval kWQMSweepDuration = 0.3;
 @implementation WQMCleanerBar {
     UILabel *_caption;
     UILabel *_amount;
-    WQMMotionCounter *_counter;
-    double _shownBytes;
-    double _targetBytes;
     NSString *_format;
 }
 
@@ -344,7 +341,7 @@ static const NSTimeInterval kWQMSweepDuration = 0.3;
 }
 
 - (void)setCaption:(NSString *)caption bytes:(unsigned long long)bytes format:(NSString *)format
-            dimmed:(BOOL)dimmed animated:(BOOL)animated duration:(NSTimeInterval)duration
+            dimmed:(BOOL)dimmed animated:(BOOL)animated
 {
     animated = animated && self.window && !WQMTheme.shouldReduceMotion;
     UILabel *captionLabel = _caption;
@@ -354,28 +351,8 @@ static const NSTimeInterval kWQMSweepDuration = 0.3;
         captionLabel.text = caption;
     }
     _amount.textColor = dimmed ? UIColor.secondaryLabelColor : UIColor.labelColor;
-    BOOL sameFormat = format == _format || [format isEqualToString:_format];
     _format = [format copy];
-    double target = (double)bytes;
-    if (!_counter) {
-        _counter = [WQMMotionCounter new];
-        _targetBytes = -1;
-    }
-    if (sameFormat && target == _targetBytes && _counter.running) return;   // Already on its way there.
-    _targetBytes = target;
-    if (!animated || target == _shownBytes) {
-        [_counter stop];
-        _shownBytes = target;
-        [self showBytes:target];
-        return;
-    }
-    __weak typeof(self) weakSelf = self;
-    [_counter countFrom:_shownBytes to:target duration:duration update:^(double value, __unused BOOL finished) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        self->_shownBytes = value;
-        [self showBytes:value];
-    }];
+    [self showBytes:(double)bytes];
 }
 
 - (void)showBytes:(double)bytes

@@ -2,6 +2,7 @@
 #import "WQMAppIconView.h"
 #import "WQMAppModel.h"
 #import "WQMBackupActionsPresenter.h"
+#import "WQMBackupListCells.h"
 #import "WQMBackupStore.h"
 #import "WQMBackupTimelineView.h"
 #import "WQMFlowKit.h"
@@ -109,16 +110,6 @@ static UILabel *WQMWorkbenchSection(NSString *text)
 {
     UILabel *label = WQMWorkbenchLabel(text, 13, UIFontWeightSemibold, WQMTheme.textSecondaryColor);
     return label;
-}
-
-- (NSString *)timeText:(NSDate *)date
-{
-    NSDateFormatter *formatter = [NSDateFormatter new];
-    formatter.locale = WQMLanguageManager.sharedManager.locale;
-    formatter.dateStyle = NSDateFormatterMediumStyle;
-    formatter.timeStyle = NSDateFormatterShortStyle;
-    formatter.doesRelativeDateFormatting = YES;
-    return date ? [formatter stringFromDate:date] : @"";
 }
 
 #pragma mark Page
@@ -230,7 +221,7 @@ static UILabel *WQMWorkbenchSection(NSString *text)
     [clock.heightAnchor constraintEqualToConstant:40].active = YES;
     NSString *detail = [NSString stringWithFormat:@"%@ · %@", _backup.scopeName ?: @"", WQMFormatBytes(_backup.totalBytes)];
     UIStackView *texts = [[UIStackView alloc] initWithArrangedSubviews:@[
-        WQMWorkbenchLabel([self timeText:_backup.createdAt], 16, UIFontWeightSemibold, WQMTheme.textPrimaryColor),
+        WQMWorkbenchLabel(WQMBackupDetailTimestampText(_backup.createdAt), 16, UIFontWeightSemibold, WQMTheme.textPrimaryColor),
         WQMWorkbenchLabel(detail, 13, UIFontWeightRegular, WQMTheme.textSecondaryColor)]];
     texts.axis = UILayoutConstraintAxisVertical;
     texts.spacing = 2;

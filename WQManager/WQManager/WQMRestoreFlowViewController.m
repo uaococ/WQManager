@@ -1,5 +1,6 @@
 #import "WQMRestoreFlowViewController.h"
 #import "WQMAppModel.h"
+#import "WQMBackupListCells.h"
 #import "WQMBackupStore.h"
 #import "WQMRestoreService.h"
 #import "WQMAppLauncher.h"
@@ -117,7 +118,7 @@ static UIStackView *WQMRestoreCard(NSArray<UIView *> *rows)
     _app = app;
     _appName = app.displayName ?: backup.displayName ?: app.bundleIdentifier;
     _bundleID = app.bundleIdentifier;
-    _timeText = [self timeText:backup.createdAt];
+    _timeText = WQMBackupDetailTimestampText(backup.createdAt);
     _parts = backup.requestedParts ?: @[];
     _presentParts = [NSSet setWithArray:backup.parts];
     _changedCount = backup.changedDuringBackupCount;
@@ -142,16 +143,6 @@ static UIStackView *WQMRestoreCard(NSArray<UIView *> *rows)
 {
     self.modalPresentationStyle = UIModalPresentationPageSheet;
     self.presentationController.delegate = self;
-}
-
-- (NSString *)timeText:(NSDate *)date
-{
-    NSDateFormatter *formatter = [NSDateFormatter new];
-    formatter.locale = WQMLanguageManager.sharedManager.locale;
-    formatter.dateStyle = NSDateFormatterMediumStyle;
-    formatter.timeStyle = NSDateFormatterShortStyle;
-    formatter.doesRelativeDateFormatting = YES;
-    return date ? [formatter stringFromDate:date] : @"";
 }
 
 - (void)viewDidLoad
@@ -308,7 +299,7 @@ static UIStackView *WQMRestoreCard(NSArray<UIView *> *rows)
     if (notice) [views addObject:notice];
     NSDate *created = _repair[@"SafetyCreated"];
     NSNumber *bytes = _repair[@"SafetyBytes"];
-    NSString *saved = created ? [NSString stringWithFormat:WQML(@"RESTORE_REPAIR_SAVED", @"%@自动保存的数据"), [self timeText:created]]
+    NSString *saved = created ? [NSString stringWithFormat:WQML(@"RESTORE_REPAIR_SAVED", @"%@自动保存的数据"), WQMBackupDetailTimestampText(created)]
                               : WQML(@"RESTORE_REPAIR_SAVED_UNKNOWN", @"恢复前自动保存的数据");
     NSString *savedDetail = bytes ? [NSString stringWithFormat:WQML(@"RESTORE_REPAIR_SAVED_DETAIL", @"恢复前的样子 · %@"), WQMFormatBytes(bytes.unsignedLongLongValue)]
                                   : WQML(@"RESTORE_REPAIR_SAVED_DETAIL_PLAIN", @"恢复前的样子");

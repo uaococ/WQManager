@@ -29,9 +29,8 @@ FOUNDATION_EXPORT NSString *WQMAppsRowKey(WQMAppModel *app);
 - (void)slideFromOffset:(CGFloat)offset delay:(NSTimeInterval)delay;
 /// A row that was not there before the reload fades in.
 - (void)playAppearWithDelay:(NSTimeInterval)delay;
-/// The size counts from `bytes` to what the row now shows and its capsule
-/// flashes; a growth mark that is new fades in.
-- (void)countSizeFromBytes:(unsigned long long)bytes growthWasShown:(BOOL)growthWasShown;
+/// If the size changed, its capsule flashes; a new growth mark fades in.
+- (void)showSizeChangeFromBytes:(unsigned long long)bytes growthWasShown:(BOOL)growthWasShown;
 
 @end
 

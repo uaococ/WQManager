@@ -452,13 +452,10 @@ static NSInteger WQMOverviewEnum(id value, NSInteger maximum)
     NSMutableArray<WQMContainerEntry *> *entries = [NSMutableArray array];
     __block NSUInteger invalid = 0;
 
-    NSMutableDictionary<NSString *, NSString *> *appsByCanonicalPath = [NSMutableDictionary dictionary];
     [self.applicationContainers enumerateKeysAndObjectsUsingBlock:
         ^(NSString *bundleID, NSString *path, BOOL *stop) {
             if (!WQMBundleIDLooksValid(bundleID)) { invalid++; return; }
-            NSString *canonical = WQMContainerCanonicalPath(path);
-            if (!canonical) { invalid++; return; }
-            appsByCanonicalPath[canonical] = bundleID;
+            if (!WQMContainerCanonicalPath(path)) { invalid++; return; }
         }];
 
     NSMutableDictionary<NSString *, NSMutableArray<WQMContainerObservation *> *> *byPath =

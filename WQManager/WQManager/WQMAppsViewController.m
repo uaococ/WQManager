@@ -753,13 +753,13 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
         NSArray<NSNumber *> *was = before[row.appKey];
         if (replayEntrance && order < 8) {
             [row playEntranceWithDelay:MIN(order, 7) * 0.04];
-            if (was) [row countSizeFromBytes:was[1].unsignedLongLongValue growthWasShown:was[2].boolValue];
+            if (was) [row showSizeChangeFromBytes:was[1].unsignedLongLongValue growthWasShown:was[2].boolValue];
         } else if (!was) {
             [row playAppearWithDelay:0.09 + order * 0.025];
         } else {
             CGFloat offset = MAX(-reach, MIN(reach, was[0].doubleValue - CGRectGetMinY(row.frame)));
             if (fabs(offset) >= 1) [row slideFromOffset:offset delay:order * 0.022];
-            [row countSizeFromBytes:was[1].unsignedLongLongValue growthWasShown:was[2].boolValue];
+            [row showSizeChangeFromBytes:was[1].unsignedLongLongValue growthWasShown:was[2].boolValue];
         }
         order++;
     }
@@ -1259,4 +1259,3 @@ static dispatch_queue_t WQMIndexSaveQueue(void)
 }
 
 @end
-

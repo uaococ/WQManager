@@ -48,22 +48,7 @@ write_entitlements() {
     echo "declared entitlements file not found: $source" >&2
     exit 1
   fi
-  if [[ -f "$source" ]]; then
-    sed "s|group\\.mumu\\.wqmanager|$GROUP|g" "$source" > "$destination"
-  else
-    cat > "$destination" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>com.apple.security.application-groups</key>
-	<array>
-		<string>$GROUP</string>
-	</array>
-</dict>
-</plist>
-PLIST
-  fi
+  sed "s|group\\.mumu\\.wqmanager|$GROUP|g" "$source" > "$destination"
 
   ldid -S"$destination" "$executable"
   # Verify every entitlement key we meant to sign actually landed in the
@@ -101,7 +86,6 @@ write_entitlements "$ROOT/WQManager/WQManager/WQManager.entitlements" "$WORK/app
 echo "    signed $NAME"
 
 MARKETING="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")"
-BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")"
 OUTPUT="$ROOT/dist/WQManager-${MARKETING}.ipa"
 
 rm -f "$OUTPUT"

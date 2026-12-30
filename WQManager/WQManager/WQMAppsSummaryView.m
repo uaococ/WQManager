@@ -168,9 +168,6 @@ static NSString *WQMAppsUsedOfTotal(unsigned long long used, unsigned long long 
     UIView *_usedView;
     WQMStorageSplit _split;
     BOOL _entered;
-    WQMMotionCounter *_usedCounter;
-    double _usedShown;
-    double _usedTarget;
     unsigned long long _appDataTotal;
     NSUInteger _appCount;
     CFTimeInterval _statusSwappedAt;
@@ -185,8 +182,6 @@ static NSString *WQMAppsUsedOfTotal(unsigned long long used, unsigned long long 
     self = [super initWithFrame:frame];
     if (self) {
         _continuousScanMotion = YES;
-        _usedCounter = [WQMMotionCounter new];
-        _usedTarget = -1;
         [self buildStorageCard];
         [self buildTools];
 
@@ -465,31 +460,9 @@ static NSString *WQMAppsUsedOfTotal(unsigned long long used, unsigned long long 
 
 #pragma mark Figures
 
-/// All app data: straight to its value, or counting there from what is on screen.
-- (void)showUsedAnimated:(BOOL)animated
-{
-    double target = (double)_appDataTotal;
-    if (target == _usedTarget && _usedCounter.running) return;   // Already on its way there.
-    _usedTarget = target;
-    if (!animated || target <= 0 || target == _usedShown) {
-        [_usedCounter stop];
-        _usedShown = target;
-        [self showUsedBytes:target];
-        return;
-    }
-    double from = _usedShown;
-    __weak typeof(self) weakSelf = self;
-    [_usedCounter countFrom:from to:target duration:from > 0 ? 0.65 : 0.9 update:^(double value, __unused BOOL finished) {
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) return;
-        self->_usedShown = value;
-        [self showUsedBytes:value];
-    }];
-}
-
 - (void)updateUsedText
 {
-    [self showUsedBytes:_usedCounter.running ? _usedShown : (double)_appDataTotal];
+    [self showUsedBytes:(double)_appDataTotal];
 }
 
 - (void)showUsedBytes:(double)bytes
@@ -586,10 +559,9 @@ static NSString *WQMAppsUsedOfTotal(unsigned long long used, unsigned long long 
 
 - (void)setAppData:(unsigned long long)total appCount:(NSUInteger)count
 {
-    BOOL animated = _entered && self.window && !WQMTheme.shouldReduceMotion;
     _appDataTotal = total;
     _appCount = count;
-    [self showUsedAnimated:animated];
+    [self updateUsedText];
     [self updateAppDataText];
 }
 
@@ -625,11 +597,6 @@ static NSString *WQMAppsUsedOfTotal(unsigned long long used, unsigned long long 
     [pieces enumerateObjectsUsingBlock:^(UIView *piece, NSUInteger index, __unused BOOL *stop) {
         WQMMotionRiseIn(piece, 0.56, MIN(index, 4) * 0.06);
     }];
-    if (_appDataTotal) {
-        _usedShown = 0;
-        _usedTarget = -1;
-        [self showUsedAnimated:YES];
-    }
     if (_split.valid) WQMMotionReveal(_storageBar, 0.9, 0.12);
 }
 

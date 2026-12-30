@@ -57,6 +57,16 @@ NSString *WQMBackupTimestampText(NSDate *date)
     return [NSString stringWithFormat:@"%@ %@", day, time];
 }
 
+NSString *WQMBackupDetailTimestampText(NSDate *date)
+{
+    if (!date) return @"";
+    return [WQMBackupFormatter(@"medium-relative-date-time", ^(NSDateFormatter *formatter) {
+        formatter.dateStyle = NSDateFormatterMediumStyle;
+        formatter.timeStyle = NSDateFormatterShortStyle;
+        formatter.doesRelativeDateFormatting = YES;
+    }) stringFromDate:date];
+}
+
 static UILabel *WQMBackupLabel(UIFont *font, UIColor *color)
 {
     UILabel *label = [UILabel new];
@@ -321,12 +331,6 @@ static BOOL WQMBackupLargeText(UITraitCollection *traits)
     self.accessibilityLabel = [NSString stringWithFormat:@"%@，%@，%@", _nameLabel.text, _detailLabel.text, _sizeLabel.text];
     self.accessibilityHint = WQML(@"BACKUP_GROUP_OPEN_HINT", @"查看这个 App 的全部备份");
     self.accessibilityIdentifier = @"backups.group";
-}
-
-
-- (void)pulseSize
-{
-    // No size pulse: numbers change at once (ucoooa 2026-12-15).
 }
 
 - (void)prepareForReuse

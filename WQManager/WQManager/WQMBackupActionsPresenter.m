@@ -46,6 +46,18 @@ static NSMutableDictionary<NSString *, NSDate *> *WQMUnsavedVerificationFailures
     return failures;
 }
 
+static BOOL WQMRecordVerificationResult(NSString *path, BOOL verified, NSError **error)
+{
+    BOOL saved = verified
+        ? [WQMBackupStore recordContentVerifiedForPath:path error:error]
+        : [WQMBackupStore recordContentVerificationFailedForPath:path error:error];
+    @synchronized (WQMUnsavedVerificationFailures()) {
+        if (!verified && !saved) WQMUnsavedVerificationFailures()[path] = NSDate.date;
+        else if (saved) [WQMUnsavedVerificationFailures() removeObjectForKey:path];
+    }
+    return saved;
+}
+
 NSDictionary<NSString *, NSArray *> *WQMBackupVerificationStates(NSArray<WQMBackupRecord *> *backups)
 {
     NSDictionary *unsaved;
@@ -281,14 +293,7 @@ static UIAction *WQMMenuAction(NSString *title, NSString *symbol, NSString *_Nul
         // Writing the state touches the file system.
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             NSError *error = nil;
-            BOOL saved = verified
-                ? [WQMBackupStore recordContentVerifiedForPath:backup.path error:&error]
-                : [WQMBackupStore recordContentVerificationFailedForPath:backup.path error:&error];
-            @synchronized (WQMUnsavedVerificationFailures()) {
-                // A failure that could not be saved must still hide the older pass this session.
-                if (!verified && !saved) WQMUnsavedVerificationFailures()[backup.path] = NSDate.date;
-                else if (saved) [WQMUnsavedVerificationFailures() removeObjectForKey:backup.path];
-            }
+            BOOL saved = WQMRecordVerificationResult(backup.path, verified, &error);
             dispatch_async(dispatch_get_main_queue(), ^{
                 [banner hideWithCompletion:^{
                     __strong typeof(weakSelf) self = weakSelf;
@@ -348,13 +353,7 @@ static UIAction *WQMMenuAction(NSString *title, NSString *symbol, NSString *_Nul
                                        __unused NSString *_Nullable message) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             NSError *error = nil;
-            BOOL saved = verified
-                ? [WQMBackupStore recordContentVerifiedForPath:backup.path error:&error]
-                : [WQMBackupStore recordContentVerificationFailedForPath:backup.path error:&error];
-            @synchronized (WQMUnsavedVerificationFailures()) {
-                if (!verified && !saved) WQMUnsavedVerificationFailures()[backup.path] = NSDate.date;
-                else if (saved) [WQMUnsavedVerificationFailures() removeObjectForKey:backup.path];
-            }
+            BOOL saved = WQMRecordVerificationResult(backup.path, verified, &error);
             dispatch_async(dispatch_get_main_queue(), ^{
                 __strong typeof(weakSelf) self = weakSelf;
                 if (!self) return;

@@ -360,7 +360,6 @@ typedef NS_ENUM(NSInteger, WQMCleanStage) {
     _overview = [[WQMCleanerOverviewView alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 400)];
     [_overview.allButton addTarget:self action:@selector(toggleAll) forControlEvents:UIControlEventTouchUpInside];
     [_overview.largeButton addTarget:self action:@selector(selectLarge) forControlEvents:UIControlEventTouchUpInside];
-    _overview.animatesChanges = _hasResults;
     self.tableView.tableHeaderView = _overview;
     _dockProgress = -1;
 }
@@ -516,8 +515,6 @@ typedef NS_ENUM(NSInteger, WQMCleanStage) {
         [self scrollToFocusedAppIfNeeded];
         self->_hasResults = YES;
         if (self->_entrancePending && self.view.window) [self playEntrance];
-        // From here on a figure that changes counts to its new value.
-        self->_overview.animatesChanges = YES;
     }];
 }
 
@@ -579,7 +576,7 @@ typedef NS_ENUM(NSInteger, WQMCleanStage) {
 {
     BOOL interactive = !_scanning && !_cleaning;
     [_overview updateWithItems:_items scanning:_scanning status:_status ?: @"" interactive:interactive];
-    BOOL animated = _overview.animatesChanges;
+    BOOL animated = _hasResults;
     unsigned long long picked = 0, total = 0;
     NSUInteger count = 0;
     for (WQMCleanItem *item in _eligible) {
@@ -601,18 +598,18 @@ typedef NS_ENUM(NSInteger, WQMCleanStage) {
     NSString *pickedText = WQMFormatBytes(picked);
     if (_scanning) {
         [_cleanBar setCaption:WQML(@"CLEAN_SCANNING_SHORT", @"正在扫描…") bytes:picked format:nil
-                       dimmed:YES animated:animated duration:0.52];
+                       dimmed:YES animated:animated];
         button.accessibilityLabel = WQML(@"CLEAN_SCANNING_SHORT", @"正在扫描…");
         button.accessibilityValue = nil;
     } else if (!count) {
         [_cleanBar setCaption:WQML(@"CLEAN_BAR_NONE", @"还没有选择 App") bytes:picked format:nil
-                       dimmed:YES animated:animated duration:0.52];
+                       dimmed:YES animated:animated];
         button.accessibilityLabel = WQML(@"CLEAN_PICK_FIRST", @"先选择要清理的 App");
         button.accessibilityValue = nil;
     } else {
         NSString *caption = [NSString stringWithFormat:WQML(@"CLEAN_BAR_PICKED", @"已选 %lu 个 App"), (unsigned long)count];
         [_cleanBar setCaption:caption
-                        bytes:picked format:nil dimmed:NO animated:animated duration:0.52];
+                        bytes:picked format:nil dimmed:NO animated:animated];
         button.accessibilityLabel = [NSString stringWithFormat:WQML(@"CLEAN_SELECTED_ACTION_BYTES", @"清理已选 %@"), pickedText];
         button.accessibilityValue = caption;
     }
@@ -978,7 +975,7 @@ typedef NS_ENUM(NSInteger, WQMCleanStage) {
     button.accessibilityValue = nil;
     [_cleanBar setCaption:[self cleanStepTextForIndex:0]
                     bytes:0 format:WQML(@"CLEAN_FREED_BYTES", @"已释放 %@")
-                   dimmed:NO animated:YES duration:0.3];
+                   dimmed:NO animated:YES];
 }
 
 /// Plays the next report, if it is in and the last one has had its time.
@@ -1008,7 +1005,7 @@ typedef NS_ENUM(NSInteger, WQMCleanStage) {
         if (index) {
             [_overview showCleaningIndex:index count:_cleanQueue.count name:item.name];
             [_cleanBar setCaption:[self cleanStepTextForIndex:index] bytes:_cleanFreedShown
-                           format:WQML(@"CLEAN_FREED_BYTES", @"已释放 %@") dimmed:NO animated:NO duration:0];
+                           format:WQML(@"CLEAN_FREED_BYTES", @"已释放 %@") dimmed:NO animated:NO];
         }
         [[self cellForItem:item] setPhase:WQMCleanRowPhaseWorking animated:YES];
     }
@@ -1027,8 +1024,8 @@ typedef NS_ENUM(NSInteger, WQMCleanStage) {
     }];
 }
 
-/// An app is done. Its size counts down, its share of the ring drains, the
-/// freed total counts up; then the row shows a green tick and folds away.
+/// An app is done. Its remaining size is set, its share of the ring drains,
+/// and the freed total is set; then the row shows a green tick and folds away.
 - (void)playCleanedItem:(WQMCleanItem *)item succeeded:(BOOL)succeeded freed:(unsigned long long)freed
 {
     NSTimeInterval drain = succeeded ? MAX(_cleanSettled ? 0.08 : 0.2, 0.72 * _cleanPace) : 0;
@@ -1036,8 +1033,8 @@ typedef NS_ENUM(NSInteger, WQMCleanStage) {
         _cleanFreedShown += freed;
         [_overview drainItem:item freed:_cleanFreedShown duration:drain];
         [_cleanBar setCaption:[self cleanStepTextForIndex:_cleanIndex] bytes:_cleanFreedShown
-                       format:WQML(@"CLEAN_FREED_BYTES", @"已释放 %@") dimmed:NO animated:YES duration:drain];
-        [[self cellForItem:item] countSizeDownOver:drain];
+                       format:WQML(@"CLEAN_FREED_BYTES", @"已释放 %@") dimmed:NO animated:YES];
+        [[self cellForItem:item] updateSizeAfterCleaning];
     }
     [self afterDelay:drain + 0.04 perform:^{
         self->_workingItem = nil;
@@ -1121,7 +1118,7 @@ static const NSTimeInterval WQMCleanSettleBudget = 2.5;
 }
 
 /// Shows every app that is still waiting in one move: their rows go together,
-/// the ring loses their share and the freed total counts up once.
+/// the ring loses their share and the freed total is set once.
 - (void)flushCleanStage
 {
     _cleanFlushPending = NO;
@@ -1149,7 +1146,7 @@ static const NSTimeInterval WQMCleanSettleBudget = 2.5;
         if (_cleanQueue.count) {
             [_overview showCleaningIndex:last count:_cleanQueue.count name:_cleanQueue[last].name];
             [_cleanBar setCaption:[self cleanStepTextForIndex:last] bytes:_cleanFreedShown
-                           format:WQML(@"CLEAN_FREED_BYTES", @"已释放 %@") dimmed:NO animated:YES duration:duration];
+                           format:WQML(@"CLEAN_FREED_BYTES", @"已释放 %@") dimmed:NO animated:YES];
         }
         [self removeCleanedItems:cleaned];
     }
@@ -1178,7 +1175,7 @@ static const NSTimeInterval WQMCleanSettleBudget = 2.5;
         button.done = YES;
         button.accessibilityLabel = WQML(@"DONE", @"完成");
         [_cleanBar setCaption:WQML(@"CLEAN_COMPLETE_TITLE", @"清理完成") bytes:freed
-                       format:WQML(@"CLEAN_FREED_BYTES", @"已释放 %@") dimmed:NO animated:YES duration:0.3];
+                       format:WQML(@"CLEAN_FREED_BYTES", @"已释放 %@") dimmed:NO animated:YES];
         [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,
             [NSString stringWithFormat:@"%@。%@", WQML(@"CLEAN_COMPLETE_TITLE", @"清理完成"),

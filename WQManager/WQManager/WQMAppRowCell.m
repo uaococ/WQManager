@@ -23,7 +23,6 @@ NSString *WQMAppsRowKey(WQMAppModel *app)
     UIStackView *_row;
     UIStackView *_trail;
     UIStackView *_texts;
-    WQMMotionCounter *_sizeCounter;
 }
 
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier
@@ -179,7 +178,6 @@ NSString *WQMAppsRowKey(WQMAppModel *app)
 - (void)configureWithApp:(WQMAppModel *)app growth:(long long)growth
 {
     [self applyLayoutForTextSize];
-    [_sizeCounter stop];
     _appKey = [WQMAppsRowKey(app) copy];
     _shownBytes = app.dataSize;
     _showsSize = app.sizeKnown;
@@ -223,7 +221,6 @@ NSString *WQMAppsRowKey(WQMAppModel *app)
 /// The empty states: a symbol on the disc, a title and a hint, nothing on the trailing side.
 - (void)configureMessage:(NSString *)title detail:(NSString *)detail symbol:(UIImage *)symbol
 {
-    [_sizeCounter stop];
     _appKey = nil;
     _showsSize = NO;
     _showsGrowth = NO;
@@ -295,7 +292,7 @@ NSString *WQMAppsRowKey(WQMAppModel *app)
     }, nil);
 }
 
-- (void)countSizeFromBytes:(unsigned long long)bytes growthWasShown:(BOOL)growthWasShown
+- (void)showSizeChangeFromBytes:(unsigned long long)bytes growthWasShown:(BOOL)growthWasShown
 {
     if (WQMTheme.shouldReduceMotion || !self.window) return;
     if (_showsGrowth && !growthWasShown) {
@@ -310,12 +307,6 @@ NSString *WQMAppsRowKey(WQMAppModel *app)
         }, nil);
     }
     if (!_showsSize || bytes == _shownBytes) return;
-    NSString *final = _sizeLabel.text;
-    __weak UILabel *label = _sizeLabel;
-    if (!_sizeCounter) _sizeCounter = [WQMMotionCounter new];
-    [_sizeCounter countFrom:(double)bytes to:(double)_shownBytes duration:0.6 update:^(double value, BOOL finished) {
-        label.text = finished ? final : WQMFormatBytes((unsigned long long)value);
-    }];
     // A ring leaves the capsule and fades: this is the size that changed.
     CALayer *ring = [CALayer layer];
     ring.frame = _capsule.bounds;
