@@ -797,7 +797,12 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
                      locationSegmentIndex:-1];
 
     _backButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [_backButton setImage:[UIImage systemImageNamed:@"chevron.left"] forState:UIControlStateNormal];
+    UIImageSymbolConfiguration *backIconConfiguration =
+        [UIImageSymbolConfiguration configurationWithPointSize:14
+                                                        weight:UIImageSymbolWeightRegular];
+    [_backButton setImage:[UIImage systemImageNamed:@"chevron.left"
+                                     withConfiguration:backIconConfiguration]
+                  forState:UIControlStateNormal];
     _backButton.tintColor = WQMTheme.textSecondaryColor;
     [_backButton addTarget:self action:@selector(goUp:) forControlEvents:UIControlEventTouchUpInside];
     _backButton.accessibilityLabel = WQML(@"LENS_UP", @"上一级");
