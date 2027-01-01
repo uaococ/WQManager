@@ -49,6 +49,7 @@ static const NSUInteger kWQMPreviewHexBytes = 4096;
 @implementation WQMFilePreviewViewController {
     NSUInteger _previewGeneration;
     BOOL _grantBorrowed;
+    BOOL _sourceGrantBorrowed;
 }
 
 - (instancetype)initWithFilePath:(NSString *)path name:(NSString *)name
@@ -78,6 +79,11 @@ static const NSUInteger kWQMPreviewHexBytes = 4096;
     // worse_query first, then the restricted Facet fallback when supported.
     // Held until the page is popped, media playback included.
     _grantBorrowed = wq_grant_acquire(self.filePath.stringByDeletingLastPathComponent);
+    _sourceGrantBorrowed = _grantBorrowed && wq_grant_acquire(self.filePath);
+    if (!_sourceGrantBorrowed) {
+        [self showMessage:WQML(@"PREVIEW_UNREADABLE", @"无法读取这个文件") symbol:@"exclamationmark.triangle"];
+        return;
+    }
 
     if (![[NSFileManager defaultManager] isReadableFileAtPath:self.filePath]) {
         [self showMessage:WQML(@"PREVIEW_UNREADABLE", @"无法读取这个文件") symbol:@"exclamationmark.triangle"];
@@ -162,6 +168,10 @@ static const NSUInteger kWQMPreviewHexBytes = 4096;
             _grantBorrowed = NO;
             wq_grant_release(self.filePath.stringByDeletingLastPathComponent);
         }
+        if (_sourceGrantBorrowed) {
+            _sourceGrantBorrowed = NO;
+            wq_grant_release(self.filePath);
+        }
     }
 }
 
@@ -169,6 +179,8 @@ static const NSUInteger kWQMPreviewHexBytes = 4096;
 {
     if (_grantBorrowed)
         wq_grant_release(self.filePath.stringByDeletingLastPathComponent);
+    if (_sourceGrantBorrowed)
+        wq_grant_release(self.filePath);
 }
 - (void)loadHeadWithLimit:(NSUInteger)limit completion:(void (^)(NSData *))completion
 {

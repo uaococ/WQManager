@@ -687,6 +687,21 @@ static NSData *BookmarkFor(NSString *path, NSString **outError) {
 
 static NSDictionary *hd_bookmark_grant(NSString *path);
 
+static BOOL HDPathAllowedForGrant(NSString *path) {
+    NSString *canonical = NormalizedPrivatePath([path stringByStandardizingPath]);
+    NSArray<NSString *> *roots = @[
+        @"/private/var/mobile/Containers/Data/Application",
+        @"/private/var/mobile/Containers/Shared/AppGroup",
+        @"/private/var/mobile/Media",
+        @"/private/var/mobile/Library",
+    ];
+    for (NSString *root in roots) {
+        if ([canonical isEqualToString:root] ||
+            [canonical hasPrefix:[root stringByAppendingString:@"/"]]) return YES;
+    }
+    return NO;
+}
+
 /// A carrier bookmark plus the two identifier components we must reuse: the
 /// prefix (ignored by the daemon but structurally required) and a real domain.
 static BOOL FPCarrier(NSData **outBookmark, NSString **outBlob, NSString **outDomain) {
@@ -920,8 +935,9 @@ NSDictionary *hd_photos_grant(NSString *path) {
     NSString *libraryRoot = @"/private/var/mobile/Library";
     NSString *containersRoot = @"/private/var/mobile/Containers";
     NSString *canonical = NormalizedPrivatePath([path stringByStandardizingPath]);
-    if (!canonical.length) {
-        return @{ @"ok": @NO, @"stage": @"path", @"detail": @"empty path" };
+    if (!HDPathAllowedForGrant(canonical)) {
+        return @{ @"ok": @NO, @"stage": @"path",
+                  @"detail": @"path is outside the supported grant roots" };
     }
     NSDictionary *connection = hd_connect();
     if (![connection[@"ok"] boolValue]) return connection;
@@ -941,12 +957,11 @@ NSDictionary *hd_photos_grant(NSString *path) {
         relative = @"../../../../../Library";
         if (canonical.length > libraryRoot.length)
             relative = [relative stringByAppendingString:[canonical substringFromIndex:libraryRoot.length]];
-    } else if ([canonical hasPrefix:[containersRoot stringByAppendingString:@"/"]]) {
+    } else {
+        // The global path guard limits this branch to the two approved
+        // container families.
         relative = [@"../../../../" stringByAppendingString:
                     [canonical substringFromIndex:containersRoot.length + 1]];
-    } else {
-        return @{ @"ok": @NO, @"stage": @"path",
-                  @"detail": @"path must be under Media, Library or Containers" };
     }
 
     NSData *carrier = nil;
@@ -1041,6 +1056,11 @@ NSDictionary *hd_grant_path(NSString *path) {
     if (!path.length) {
         return @{ @"ok": @NO, @"stage": @"path", @"detail": @"empty path" };
     }
+    NSString *canonical = NormalizedPrivatePath([path stringByStandardizingPath]);
+    if (!HDPathAllowedForGrant(canonical)) {
+        return @{ @"ok": @NO, @"stage": @"path",
+                  @"detail": @"path is outside the supported grant roots" };
+    }
     // Reuses a live connection and reconnects after an interruption.
     NSDictionary *connection = hd_connect();
     if (![connection[@"ok"] boolValue]) return connection;
@@ -1049,7 +1069,6 @@ NSDictionary *hd_grant_path(NSString *path) {
                   @"detail": @"the XPC connection was interrupted" };
     }
 
-    NSString *canonical = NormalizedPrivatePath([path stringByStandardizingPath]);
     L(@"grant: %@", canonical);
     if ([canonical isEqualToString:@"/private/var/mobile/Library"] ||
         [canonical hasPrefix:@"/private/var/mobile/Library/"]) {
@@ -1354,7 +1373,7 @@ int64_t hd_consume_token(NSString *token) {
 NSString *hd_issue_token(NSString *path) {
     if (!path.length) return nil;
     NSString *canonical = NormalizedPrivatePath([path stringByStandardizingPath]);
-    if (!canonical.length) return nil;
+    if (!HDPathAllowedForGrant(canonical)) return nil;
     const char *filePath = canonical.fileSystemRepresentation;
     char *issued = filePath
         ? sandbox_extension_issue_file("com.apple.app-sandbox.read-write", filePath, 0)

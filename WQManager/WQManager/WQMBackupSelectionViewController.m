@@ -57,7 +57,7 @@
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSMutableArray *folders = [NSMutableArray new];
         struct stat st;
-        int access = WQMOpenAppContainer(app);
+        int access = WQMBorrowAppContainer(app);
         BOOL valid = access >= 0;
         if (access >= 0) close(access);
         NSString *path = [app.containerPath stringByAppendingPathComponent:relative];
@@ -70,7 +70,7 @@
             }
             close(fd);
         }
-        wq_drop_grant(app.containerPath);
+        if (valid) wq_grant_release(app.containerPath);
         dispatch_async(dispatch_get_main_queue(), ^{
             [WQMLongOperationBanner.shared hide];
             __strong typeof(weakSelf) self = weakSelf;

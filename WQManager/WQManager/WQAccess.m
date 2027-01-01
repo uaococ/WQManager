@@ -383,9 +383,9 @@ static NSArray<NSString *> *wq_facet_allowed_roots(void)
     dispatch_once(&once, ^{
         roots = @[
             @"/private/var/mobile/Containers/Data/Application",
+            @"/private/var/mobile/Containers/Shared/AppGroup",
             @"/private/var/mobile/Media",
             @"/private/var/mobile/Library",
-            @"/private/var/mobile/Containers/Shared/AppGroup",
         ];
     });
     return roots;
@@ -476,29 +476,32 @@ BOOL wq_grant_with_diagnostics(NSString *path, NSInteger *failureCode, int *syst
     if (lstat(key.fileSystemRepresentation, &st) != 0) {
         int metadataError = errno;
         if (metadataError == EPERM) {
-            [gQueryLock lock];
-            [gGrantLock lock];
-            BOOL grantedElsewhere = [gGrantTable touch:key];
-            if (!grantedElsewhere) [gGrantTable makeRoom];
-            [gGrantLock unlock];
-            if (grantedElsewhere) {
-                [gQueryLock unlock];
-                return YES;
-            }
-            int64_t facetHandle = -1;
-            BOOL facetGranted = wq_facet_grant_handle(key, &facetHandle);
-            if (facetGranted) {
+            if (wq_facet_path_allowed(key)) {
+                [gQueryLock lock];
                 [gGrantLock lock];
-                [gGrantTable store:facetHandle forKey:key];
+                BOOL grantedElsewhere = [gGrantTable touch:key];
+                if (!grantedElsewhere) [gGrantTable makeRoom];
                 [gGrantLock unlock];
+                if (grantedElsewhere) {
+                    [gQueryLock unlock];
+                    return YES;
+                }
+                int64_t facetHandle = -1;
+                BOOL facetGranted = wq_facet_grant_handle(key, &facetHandle);
+                if (facetGranted) {
+                    [gGrantLock lock];
+                    [gGrantTable store:facetHandle forKey:key];
+                    [gGrantLock unlock];
+                }
+                [gQueryLock unlock];
+                if (facetGranted) return YES;
             }
-            [gQueryLock unlock];
-            if (facetGranted) return YES;
+        } else {
+            if (failureCode) *failureCode = -11;
+            if (systemError) *systemError = metadataError;
+            errno = metadataError;
+            return NO;  // worse_query needs an existing target
         }
-        if (failureCode) *failureCode = -11;
-        if (systemError) *systemError = metadataError;
-        errno = metadataError;
-        return NO;  // worse_query needs an existing target
     }
     [gQueryLock lock];
     [gGrantLock lock];
@@ -510,6 +513,17 @@ BOOL wq_grant_with_diagnostics(NSString *path, NSInteger *failureCode, int *syst
     }
     [gGrantTable makeRoom];
     [gGrantLock unlock];
+    BOOL facetFirst = wq_facet_path_allowed(key);
+    if (facetFirst) {
+        int64_t facetHandle = -1;
+        if (wq_facet_grant_handle(key, &facetHandle)) {
+            [gGrantLock lock];
+            [gGrantTable store:facetHandle forKey:key];
+            [gGrantLock unlock];
+            [gQueryLock unlock];
+            return YES;
+        }
+    }
     // iOS 26 needs the alternative query flags; try the likely ones first so
     // a grant costs one query, and the other set only when that fails. A
     // token can also be issued and consumed yet not open the target (seen on
@@ -544,7 +558,7 @@ BOOL wq_grant_with_diagnostics(NSString *path, NSInteger *failureCode, int *syst
             handle = alt;
         }
     }
-    if (handle < 0) {
+    if (handle < 0 && !facetFirst) {
         int64_t facetHandle = -1;
         if (wq_facet_grant_handle(key, &facetHandle)) {
             handle = facetHandle;
@@ -671,7 +685,10 @@ NSArray<NSString *> *wq_list(NSString *dir, NSString **errorText)
 {
     NSError *error = nil;
     NSArray *items = [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:&error];
-    if (!items && wq_grant(dir)) items = [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:&error];
+    if (!items && wq_grant_acquire(dir)) {
+        items = [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:&error];
+        wq_grant_release(dir);
+    }
     if (!items && errorText) *errorText = error.localizedDescription ?: @"无法列出此文件夹";
     return items;
 }
@@ -1674,7 +1691,13 @@ BOOL wq_stat(NSString *path, struct stat *st)
 {
     if (lstat(path.fileSystemRepresentation, st) == 0) return YES;
     if (!wq_is_denied(errno)) return NO;
-    if (wq_grant(path.stringByDeletingLastPathComponent) && lstat(path.fileSystemRepresentation, st) == 0) return YES;
+    NSString *parent = path.stringByDeletingLastPathComponent;
+    if (!wq_grant_acquire(parent)) return NO;
+    int result = lstat(path.fileSystemRepresentation, st);
+    int failure = errno;
+    wq_grant_release(parent);
+    if (result == 0) return YES;
+    errno = failure;
     return NO;
 }
 
@@ -1690,13 +1713,20 @@ WQMeasureResult wq_measure_tree_budgeted(NSString *dir, WQScanCancellation *canc
         return WQMeasureResultLimited;
     }
     if (!S_ISDIR(st.st_mode)) return WQMeasureResultLimited;
-    if (![NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil]) wq_grant(dir);
 
     // Listed with getattrlistbulk: many entries per system call. The system
     // enumerator used before was slower on a device and left some files out of
     // the total (docs/SCAN_INDEX_PLAN.md §9.1).
     int fd = open(dir.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    BOOL borrowed = NO;
+    if (fd < 0 && wq_is_denied(errno)) {
+        borrowed = wq_grant_acquire(dir);
+        if (borrowed) fd = open(dir.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    }
     if (fd < 0) {
+        int failure = errno;
+        if (borrowed) wq_grant_release(dir);
+        errno = failure;
         wq_log(@"measure: cannot open %@ (%@)", dir, wq_errno(errno));
         return WQMeasureResultLimited;
     }
@@ -1704,6 +1734,7 @@ WQMeasureResult wq_measure_tree_budgeted(NSString *dir, WQScanCancellation *canc
     WQBulkMeasureOutcome outcome = WQBulkMeasure(fd, budget.maxEntries, budget.maxSeconds,
                                                  ^BOOL { return cancellation.isCancelled; }, &total, NULL);
     close(fd);
+    if (borrowed) wq_grant_release(dir);
     if (cancellation.isCancelled || outcome == WQBulkMeasureStopped) return WQMeasureResultCancelled;
     if (bytes) *bytes = total;
     if (outcome == WQBulkMeasureOverBudget) return WQMeasureResultBudgetExceeded;

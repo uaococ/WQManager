@@ -479,14 +479,24 @@ static BOOL WQMTrashFail(NSError *_Nullable *_Nullable error, WQMTrashRestoreErr
 + (BOOL)restoreItem:(WQMTrashItem *)item error:(NSError *_Nullable *_Nullable)error
 {
     NSString *folder = item.originalPath.stringByDeletingLastPathComponent;
+    if (!folder.length) return [self restoreItemWithFolderGrantHeld:item error:error];
+    NSMutableArray<NSString *> *required = [NSMutableArray new];
+    if (item.containerPath.length) [required addObject:item.containerPath];
+    if (![required containsObject:folder]) [required addObject:folder];
     NSMutableArray<NSString *> *borrowed = [NSMutableArray new];
-    if (item.containerPath.length && wq_grant_acquire(item.containerPath))
-        [borrowed addObject:item.containerPath];
-    if (folder.length && ![borrowed containsObject:folder] && wq_grant_acquire(folder))
-        [borrowed addObject:folder];
-    BOOL ok = [self restoreItemWithFolderGrantHeld:item error:error];
-    for (NSString *path in borrowed) wq_grant_release(path);
-    return ok;
+    for (NSString *path in required) {
+        if (!wq_grant_acquire(path)) {
+            for (NSString *held in [borrowed reverseObjectEnumerator]) wq_grant_release(held);
+            return WQMTrashFail(error, WQMTrashRestoreErrorDestinationFolderUnavailable,
+                                @"destination folder unavailable");
+        }
+        [borrowed addObject:path];
+    }
+    @try {
+        return [self restoreItemWithFolderGrantHeld:item error:error];
+    } @finally {
+        for (NSString *path in [borrowed reverseObjectEnumerator]) wq_grant_release(path);
+    }
 }
 
 + (void)removeEmptySessionDirectoriesForItem:(WQMTrashItem *)item

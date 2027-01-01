@@ -101,6 +101,13 @@ static void WQMReleaseGrants(NSArray<NSString *> *paths)
     for (NSString *path in [paths reverseObjectEnumerator]) wq_grant_release(path);
 }
 
+static BOOL WQMHasAllGrants(NSArray<NSString *> *requested, NSArray<NSString *> *borrowed)
+{
+    NSMutableSet<NSString *> *unique = [NSMutableSet set];
+    for (NSString *path in requested) if (path.length) [unique addObject:path];
+    return unique.count == borrowed.count;
+}
+
 static int WQMUnderlyingPOSIXError(NSError *error)
 {
     if (!error) return 0;
@@ -123,7 +130,11 @@ static int WQMRenameWithGrantRetry(NSString *source, NSString *destination,
             destination.stringByDeletingLastPathComponent ?: @"",
             destinationExists ? destination : @""]);
         @try {
-            if (retryBorrowed.count) {
+            NSArray<NSString *> *required = @[
+                source.stringByDeletingLastPathComponent ?: @"", source ?: @"",
+                destination.stringByDeletingLastPathComponent ?: @"",
+                destinationExists ? destination : @""];
+            if (WQMHasAllGrants(required, retryBorrowed)) {
                 result = useRenamex
                     ? renamex_np(source.fileSystemRepresentation, destination.fileSystemRepresentation, flags)
                     : rename(source.fileSystemRepresentation, destination.fileSystemRepresentation);
@@ -194,11 +205,12 @@ static NSString *WQMErrorText(NSError *error)
     BOOL copied = [manager copyItemAtPath:source toPath:stage error:&error];
     if (!copied && WQMUnderlyingPOSIXError(error) == EPERM) {
         if (WQMDeleteItemAtPath(stage, NULL)) {
-            NSArray<NSString *> *retryBorrowed = WQMAcquireGrants(@[
+            NSArray<NSString *> *retryPaths = @[
                 source.stringByDeletingLastPathComponent ?: @"", source ?: @"",
-                directory ?: @""]);
+                directory ?: @""];
+            NSArray<NSString *> *retryBorrowed = WQMAcquireGrants(retryPaths);
             @try {
-                if (retryBorrowed.count) {
+                if (WQMHasAllGrants(retryPaths, retryBorrowed)) {
                     NSError *retryError = nil;
                     copied = [manager copyItemAtPath:source toPath:stage error:&retryError];
                     error = copied ? nil : retryError;
@@ -257,9 +269,15 @@ static NSString *WQMErrorText(NSError *error)
     for (NSString *source in paths) {
         NSString *name = source.lastPathComponent;
         NSString *destination = [directory stringByAppendingPathComponent:name];
-        NSArray<NSString *> *borrowed = WQMAcquireGrants(@[
-            source.stringByDeletingLastPathComponent ?: @"", source, directory ?: @""]);
+        NSArray<NSString *> *required = @[
+            source.stringByDeletingLastPathComponent ?: @"", source ?: @"", directory ?: @""];
+        NSArray<NSString *> *borrowed = WQMAcquireGrants(required);
         @try {
+            if (!WQMHasAllGrants(required, borrowed)) {
+                firstFailure = firstFailure ?: [NSString stringWithFormat:@"%@: %@", name,
+                    [NSString stringWithUTF8String:strerror(EPERM)]];
+                continue;
+            }
             struct stat sourceStat;
             if (lstat(source.fileSystemRepresentation, &sourceStat) != 0) {
                 // Report the real reason: a source the sandbox will not show
@@ -336,10 +354,21 @@ static NSString *WQMErrorText(NSError *error)
                              stringByAppendingPathComponent:valid];
     if ([destination isEqualToString:path]) return YES;
     NSString *directory = path.stringByDeletingLastPathComponent;
-    BOOL borrowed = wq_grant_acquire(directory);
-    int result = WQMRenameWithGrantRetry(path, destination, YES, RENAME_EXCL, NO);
-    int failure = errno;
-    if (borrowed) wq_grant_release(directory);
+    NSArray<NSString *> *required = @[directory ?: @"", path ?: @""];
+    NSArray<NSString *> *borrowed = WQMAcquireGrants(required);
+    if (!WQMHasAllGrants(required, borrowed)) {
+        WQMReleaseGrants(borrowed);
+        if (errorText) *errorText = [NSString stringWithUTF8String:strerror(EPERM)];
+        return NO;
+    }
+    int result = -1;
+    int failure = EPERM;
+    @try {
+        result = WQMRenameWithGrantRetry(path, destination, YES, RENAME_EXCL, NO);
+        failure = errno;
+    } @finally {
+        WQMReleaseGrants(borrowed);
+    }
     if (result != 0) {
         if (errorText) *errorText = [NSString stringWithUTF8String:strerror(failure)];
         return NO;
@@ -356,6 +385,10 @@ static NSString *WQMErrorText(NSError *error)
     }
     NSString *path = [directory stringByAppendingPathComponent:valid];
     BOOL borrowed = wq_grant_acquire(directory);
+    if (!borrowed) {
+        if (errorText) *errorText = [NSString stringWithUTF8String:strerror(EPERM)];
+        return NO;
+    }
     int result = mkdir(path.fileSystemRepresentation, 0755);
     int failure = errno;
     if (borrowed) wq_grant_release(directory);

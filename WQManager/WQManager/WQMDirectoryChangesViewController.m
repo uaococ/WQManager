@@ -150,13 +150,15 @@ static NSString *const kWQMLibraryFolderName = @"Library";
         if (self == nil) return;
         WQMeasureBudget budget = {0, 20.0};
         WQMeasureResult result = WQMeasureResultMissing;
-        NSArray<NSDictionary<NSString *, id> *> *children = wq_measure_children(root, token, budget, &result);
+        BOOL borrowed = wq_grant_acquire(root);
+        NSArray<NSDictionary<NSString *, id> *> *children = borrowed
+            ? wq_measure_children(root, token, budget, &result) : @[];
         if (token.isCancelled) {
+            if (borrowed) wq_grant_release(root);
             return;
         }
         // Borrow the container grant while judging access below, as the
         // other lists do; without it rows would be marked on a guess.
-        BOOL borrowed = wq_grant_acquire(root);
         NSMutableArray<NSDictionary *> *rows = [NSMutableArray array];
         unsigned long long total = 0;
         BOOL partial = NO;
@@ -184,8 +186,8 @@ static NSString *const kWQMLibraryFolderName = @"Library";
             NSString *libraryPath = [root stringByAppendingPathComponent:kWQMLibraryFolderName];
             WQMeasureBudget libraryBudget = {0, 10.0};
             WQMeasureResult libraryResult = WQMeasureResultMissing;
-            NSArray<NSDictionary<NSString *, id> *> *libraryChildren =
-                wq_measure_children(libraryPath, token, libraryBudget, &libraryResult);
+            NSArray<NSDictionary<NSString *, id> *> *libraryChildren = borrowed
+                ? wq_measure_children(libraryPath, token, libraryBudget, &libraryResult) : @[];
             if (token.isCancelled) {
                 if (borrowed) wq_grant_release(root);
                 return;
@@ -432,7 +434,7 @@ static NSString *const kWQMLibraryFolderName = @"Library";
     WQMAppModel *app = self.app;
     self.cancellation = cancellation;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        int access = WQMOpenAppContainer(app);
+        int access = WQMBorrowAppContainer(app);
         WQMDirectorySnapshot *snapshot = nil;
         if (access >= 0) {
             close(access);
@@ -441,7 +443,7 @@ static NSString *const kWQMLibraryFolderName = @"Library";
                                          containerDevice:app.containerDevice
                                           containerInode:app.containerInode
                                             cancellation:cancellation];
-            wq_drop_grant(app.containerPath);
+            wq_grant_release(app.containerPath);
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self.cancellation != cancellation) {

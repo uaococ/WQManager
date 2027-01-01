@@ -1,4 +1,5 @@
 #import "WQMWiFiShareSession.h"
+#import "WQAccess.h"
 #import "WQMLanguageManager.h"
 #import <Network/Network.h>
 #import <arpa/inet.h>
@@ -62,6 +63,9 @@ static NSString *WQMShareAddressForInterface(const char *name)
     int _fileFD;
     off_t _size;
     BOOL _stopped;
+    BOOL _fileParentGrantBorrowed;
+    BOOL _fileGrantBorrowed;
+    BOOL _fileScopeStarted;
 }
 
 - (instancetype)initWithFile:(NSURL *)file
@@ -86,6 +90,9 @@ static NSString *WQMShareAddressForInterface(const char *name)
         nw_connection_cancel(peer.connection);
     }
     if (_fileFD >= 0) close(_fileFD);
+    if (_fileParentGrantBorrowed) wq_grant_release(_file.URLByDeletingLastPathComponent.path);
+    if (_fileGrantBorrowed) wq_grant_release(_file.path);
+    if (_fileScopeStarted) [_file stopAccessingSecurityScopedResource];
 }
 
 - (void)startWithUpdate:(void (^)(NSURL *, NSString *))update
@@ -93,6 +100,14 @@ static NSString *WQMShareAddressForInterface(const char *name)
     dispatch_async(_queue, ^{
         if (self->_stopped || self->_update) return;
         self->_update = [update copy];
+        self->_fileScopeStarted = [self->_file startAccessingSecurityScopedResource];
+        NSString *parent = self->_file.URLByDeletingLastPathComponent.path;
+        self->_fileParentGrantBorrowed = parent.length && wq_grant_acquire(parent);
+        self->_fileGrantBorrowed = wq_grant_acquire(self->_file.path);
+        if ((!self->_fileParentGrantBorrowed || !self->_fileGrantBorrowed) && !self->_fileScopeStarted) {
+            [self finish:WQML(@"WIFI_FILE_ERROR", @"无法读取选中的文件。")];
+            return;
+        }
         self->_fileFD = open(self->_file.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
         struct stat st = {0};
         if (self->_fileFD < 0 || fstat(self->_fileFD, &st) != 0 || !S_ISREG(st.st_mode)) {
@@ -208,6 +223,18 @@ static NSString *WQMShareAddressForInterface(const char *name)
     for (WQMSharePeer *peer in _peers.allObjects) [self closePeer:peer];
     if (_fileFD >= 0) close(_fileFD);
     _fileFD = -1;
+    if (_fileParentGrantBorrowed) {
+        wq_grant_release(_file.URLByDeletingLastPathComponent.path);
+        _fileParentGrantBorrowed = NO;
+    }
+    if (_fileGrantBorrowed) {
+        wq_grant_release(_file.path);
+        _fileGrantBorrowed = NO;
+    }
+    if (_fileScopeStarted) {
+        [_file stopAccessingSecurityScopedResource];
+        _fileScopeStarted = NO;
+    }
     if (message) [self postLink:nil message:message];
     _update = nil;
 }

@@ -1438,14 +1438,15 @@ static UIImage *WQMResolveIcon(NSString *bundleIdentifier)
     id proxy = WQMApplicationProxyForIdentifier(bundleIdentifier);
     NSString *bundlePath = WQMApplicationProxyBundlePathWithProxy(proxy);
     if (!bundlePath.length) bundlePath = WQMAppBundlePath(bundleIdentifier);
-    if (bundlePath.length) (void)wq_grant(bundlePath);
+    BOOL bundlePathBorrowed = bundlePath.length && wq_grant_acquire(bundlePath);
     BOOL thirdParty = WQMAppBundleIsThirdParty(proxy, bundlePath);
     UIImage *raw = WQMApplicationProxyIcon(proxy);
     if (!raw && !thirdParty) raw = WQMRealSystemIcon(bundleIdentifier);
     if (!raw) raw = WQMIconServicesIcon(bundleIdentifier);
     if (!raw) raw = WQMSpringBoardIcon(bundleIdentifier);
-    if (!raw && bundlePath.length) raw = WQMCUICatalogIcon(bundlePath);
-    if (!raw) raw = WQMBundleIcon(bundleIdentifier);
+    if (!raw && bundlePathBorrowed) raw = WQMCUICatalogIcon(bundlePath);
+    if (!raw && bundlePathBorrowed) raw = WQMBundleIcon(bundleIdentifier);
+    if (bundlePathBorrowed) wq_grant_release(bundlePath);
     NSArray<NSString *> *parts = [bundleIdentifier componentsSeparatedByString:@"."];
     for (NSInteger count = (NSInteger)parts.count - 1; !raw && count >= 3; count--) {
         NSString *parent = [[parts subarrayWithRange:NSMakeRange(0, (NSUInteger)count)]
@@ -1453,14 +1454,15 @@ static UIImage *WQMResolveIcon(NSString *bundleIdentifier)
         id parentProxy = WQMApplicationProxyForIdentifier(parent);
         NSString *parentPath = WQMApplicationProxyBundlePathWithProxy(parentProxy);
         if (!parentPath.length) parentPath = WQMAppBundlePath(parent);
-        if (parentPath.length) (void)wq_grant(parentPath);
+        BOOL parentPathBorrowed = parentPath.length && wq_grant_acquire(parentPath);
         BOOL parentThirdParty = WQMAppBundleIsThirdParty(parentProxy, parentPath);
         raw = WQMApplicationProxyIcon(parentProxy);
         if (!raw && !parentThirdParty) raw = WQMRealSystemIcon(parent);
         if (!raw) raw = WQMIconServicesIcon(parent);
         if (!raw) raw = WQMSpringBoardIcon(parent);
-        if (!raw && parentPath.length) raw = WQMCUICatalogIcon(parentPath);
-        if (!raw) raw = WQMBundleIcon(parent);
+        if (!raw && parentPathBorrowed) raw = WQMCUICatalogIcon(parentPath);
+        if (!raw && parentPathBorrowed) raw = WQMBundleIcon(parent);
+        if (parentPathBorrowed) wq_grant_release(parentPath);
     }
     NSString *placeholderDigest = nil;
     NSArray<NSString *> *placeholderConflicts = nil;

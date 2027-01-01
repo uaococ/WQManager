@@ -162,7 +162,7 @@ static void WQMProbeWalks(NSArray<WQMAppModel *> *targets)
     NSArray<NSString *> *methods = @[@"readdir", @"readdir+fstatat", @"bulk64k", @"bulk256k", @"enumerator", @"catalog"];
     [targets enumerateObjectsUsingBlock:^(WQMAppModel *app, NSUInteger rank, __unused BOOL *stop) {
         WQMPerfNote(@"probe.target rank %lu = %@, %llu bytes", (unsigned long)rank + 1, app.bundleIdentifier, app.dataSize);
-        int container = WQMOpenAppContainer(app);
+        int container = WQMBorrowAppContainer(app);
         if (container < 0) { WQMPerfNote(@"probe.target rank %lu: cannot open", (unsigned long)rank + 1); return; }
         close(container);
         for (NSUInteger round = 0; round < 3; round++) {
@@ -191,7 +191,7 @@ static void WQMProbeWalks(NSArray<WQMAppModel *> *targets)
                              (unsigned long)round + 1, method, WQMProbeCountText(count));
             }
         }
-        wq_drop_grant(app.containerPath);
+        wq_grant_release(app.containerPath);
     }];
 }
 
@@ -209,13 +209,13 @@ static void WQMProbeConcurrency(NSArray<WQMAppModel *> *targets)
             dispatch_semaphore_wait(slots, DISPATCH_TIME_FOREVER);
             dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                 @autoreleasepool {
-                    int container = WQMOpenAppContainer(app);
+                    int container = WQMBorrowAppContainer(app);
                     WQMFileCatalog *catalog = nil;
                     if (container >= 0) {
                         catalog = [WQMFileCatalog scanRoot:app.containerPath cancellation:[WQMFileCatalogCancellation new]];
                         close(container);
                     }
-                    wq_drop_grant(app.containerPath);
+                    if (container >= 0) wq_grant_release(app.containerPath);
                     @synchronized (lock) {
                         if (container < 0) openFailures++;
                         else if (!catalog.complete) incomplete++;
@@ -312,7 +312,9 @@ static void WQMProbeSignals(NSArray<WQMAppModel *> *targets)
 
     // Whether other apps' container roots and Documents carry a recursive gencount.
     for (WQMAppModel *app in targets) {
-        if (WQMOpenAppContainer(app) < 0) continue;
+        int container = WQMBorrowAppContainer(app);
+        if (container < 0) continue;
+        close(container);
         for (NSString *part in @[@"", @"Documents", @"Library"]) {
             NSString *path = part.length ? [app.containerPath stringByAppendingPathComponent:part] : app.containerPath;
             WQMProbeSignal signal = WQMProbeSignalOf(path);
@@ -320,16 +322,18 @@ static void WQMProbeSignals(NSArray<WQMAppModel *> *targets)
                    signal.genKnown ? [NSString stringWithFormat:@"%u", signal.gen] : @"n/a",
                    signal.recursiveKnown ? [NSString stringWithFormat:@"%llu", signal.recursiveGen] : @"n/a");
         }
-        wq_drop_grant(app.containerPath);
+        wq_grant_release(app.containerPath);
     }
 }
 
 /// §8 row 5: one full catalog written in a compact binary form and read back.
 static void WQMProbeIndexSize(WQMAppModel *app)
 {
-    if (WQMOpenAppContainer(app) < 0) return;
+    int access = WQMBorrowAppContainer(app);
+    if (access < 0) return;
+    close(access);
     WQMFileCatalog *catalog = [WQMFileCatalog scanRoot:app.containerPath cancellation:[WQMFileCatalogCancellation new]];
-    wq_drop_grant(app.containerPath);
+    wq_grant_release(app.containerPath);
     NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"probe-index.bin"];
     WQM_PERF_BEGIN(writeTimer);
     NSMutableData *data = [NSMutableData dataWithCapacity:catalog.files.count * 96];
@@ -370,7 +374,9 @@ static void WQMProbeIndexSize(WQMAppModel *app)
 /// each (docs/SCAN_INDEX_PLAN.md §9.6).
 static void WQMProbeEnumeratorGap(WQMAppModel *app)
 {
-    if (WQMOpenAppContainer(app) < 0) return;
+    int access = WQMBorrowAppContainer(app);
+    if (access < 0) return;
+    close(access);
     NSString *root = app.containerPath;
     NSMutableSet<NSString *> *seen = [NSMutableSet new];
     NSDirectoryEnumerator<NSURL *> *enumerator = [NSFileManager.defaultManager
@@ -417,7 +423,7 @@ static void WQMProbeEnumeratorGap(WQMAppModel *app)
     };
     int fd = WQOpenDirectoryNoLinks(root);
     if (fd >= 0) { walk(fd, @""); close(fd); }
-    wq_drop_grant(root);
+    wq_grant_release(root);
     WQMPerfNote(@"probe.gap %@: bulk %lu files, enumerator %lu files", app.bundleIdentifier,
                 (unsigned long)bulkFiles, (unsigned long)seen.count);
     for (NSString *line in missing) WQMPerfNote(@"probe.gap missing: %@", line);
@@ -432,10 +438,12 @@ static void WQMProbeIncompleteReasons(NSArray<WQMAppModel *> *apps)
 {
     NSUInteger checked = 0, incomplete = 0;
     for (WQMAppModel *app in apps) {
-        if (WQMOpenAppContainer(app) < 0) continue;
+        int access = WQMBorrowAppContainer(app);
+        if (access < 0) continue;
+        close(access);
         checked++;
         WQMFileCatalog *catalog = [WQMFileCatalog scanRoot:app.containerPath cancellation:[WQMFileCatalogCancellation new]];
-        if (catalog.complete || catalog.files.count >= 50000) { wq_drop_grant(app.containerPath); continue; }
+        if (catalog.complete || catalog.files.count >= 50000) { wq_grant_release(app.containerPath); continue; }
         incomplete++;
         __block NSUInteger reported = 0;
         void (^report)(NSString *) = ^(NSString *reason) {
@@ -475,7 +483,7 @@ static void WQMProbeIncompleteReasons(NSArray<WQMAppModel *> *apps)
         if (fd >= 0) { walk(fd, 0); close(fd); } else report(@"cannot open the container root");
         WQMPerfNote(@"probe.incomplete %@: %lu files, %lu skipped, %lu reasons", app.bundleIdentifier,
                     (unsigned long)catalog.files.count, (unsigned long)catalog.skippedEntries, (unsigned long)reported);
-        wq_drop_grant(app.containerPath);
+        wq_grant_release(app.containerPath);
     }
     WQMPerfNote(@"probe.incomplete checked %lu apps, %lu incomplete below the caps", (unsigned long)checked, (unsigned long)incomplete);
 }

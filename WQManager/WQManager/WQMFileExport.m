@@ -51,7 +51,8 @@ static WQMFileExport *WQMActiveFileExport;
             NSString *parent = path.stringByDeletingLastPathComponent;
             BOOL parentBorrowed = wq_grant_acquire(parent);
             BOOL sourceBorrowed = wq_grant_acquire(path);
-            BOOL copied = wq_copy_entry(path, target, &error);
+            BOOL copied = parentBorrowed && sourceBorrowed &&
+                wq_copy_entry(path, target, &error);
             if (sourceBorrowed) wq_grant_release(path);
             if (parentBorrowed) wq_grant_release(parent);
             if (copied) {

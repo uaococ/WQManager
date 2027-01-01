@@ -1,5 +1,6 @@
 #import "WQMStructuredFile.h"
 #import "WQAccessSafety.h"
+#import "WQAccess.h"
 #import "WQMLanguageManager.h"
 #import <sqlite3.h>
 
@@ -37,21 +38,36 @@ static const uint8_t kWQMBinaryPlistHeader[8] = {'b','p','l','i','s','t','0','0'
 /// the header is inconclusive (an XML plist has no distinct magic).
 static WQMStructuredKind WQMDetectKind(NSString *path)
 {
+    NSString *directory = path.stringByDeletingLastPathComponent;
+    BOOL parentBorrowed = wq_grant_acquire(directory);
+    BOOL sourceBorrowed = parentBorrowed && wq_grant_acquire(path);
+    if (!sourceBorrowed) {
+        if (parentBorrowed) wq_grant_release(directory);
+        return WQMStructuredKindUnknown;
+    }
     NSString *extension = path.pathExtension.lowercaseString;
     BOOL plistExtension = [extension isEqual:@"plist"];
     BOOL databaseExtension = [@[@"db", @"sqlite", @"sqlite3", @"sqlitedb"] containsObject:extension];
     int parent = WQOpenDirectoryNoLinks(path.stringByDeletingLastPathComponent);
-    if (parent < 0) return plistExtension ? WQMStructuredKindPropertyList : databaseExtension ? WQMStructuredKindDatabase : WQMStructuredKindUnknown;
+    if (parent < 0) {
+        wq_grant_release(path); wq_grant_release(directory);
+        return plistExtension ? WQMStructuredKindPropertyList : databaseExtension ? WQMStructuredKindDatabase : WQMStructuredKindUnknown;
+    }
     uint8_t head[sizeof(kWQMSQLiteHeader)] = {0};
     int fd = WQOpenRegularAt(parent, path.lastPathComponent.fileSystemRepresentation, O_RDONLY, 0);
     close(parent);
-    if (fd < 0) return plistExtension ? WQMStructuredKindPropertyList : databaseExtension ? WQMStructuredKindDatabase : WQMStructuredKindUnknown;
-    ssize_t count = read(fd, head, sizeof(head));
-    close(fd);
-    if (count >= (ssize_t)sizeof(kWQMSQLiteHeader) && !memcmp(head, kWQMSQLiteHeader, sizeof(kWQMSQLiteHeader))) return WQMStructuredKindDatabase;
-    if (count >= (ssize_t)sizeof(kWQMBinaryPlistHeader) && !memcmp(head, kWQMBinaryPlistHeader, sizeof(kWQMBinaryPlistHeader))) return WQMStructuredKindPropertyList;
-    if (plistExtension) return WQMStructuredKindPropertyList;
-    return databaseExtension ? WQMStructuredKindDatabase : WQMStructuredKindUnknown;
+    WQMStructuredKind result;
+    if (fd < 0) result = plistExtension ? WQMStructuredKindPropertyList : databaseExtension ? WQMStructuredKindDatabase : WQMStructuredKindUnknown;
+    else {
+        ssize_t count = read(fd, head, sizeof(head));
+        close(fd);
+        if (count >= (ssize_t)sizeof(kWQMSQLiteHeader) && !memcmp(head, kWQMSQLiteHeader, sizeof(kWQMSQLiteHeader))) result = WQMStructuredKindDatabase;
+        else if (count >= (ssize_t)sizeof(kWQMBinaryPlistHeader) && !memcmp(head, kWQMBinaryPlistHeader, sizeof(kWQMBinaryPlistHeader))) result = WQMStructuredKindPropertyList;
+        else if (plistExtension) result = WQMStructuredKindPropertyList;
+        else result = databaseExtension ? WQMStructuredKindDatabase : WQMStructuredKindUnknown;
+    }
+    wq_grant_release(path); wq_grant_release(directory);
+    return result;
 }
 static BOOL WQMCopySnapshotFile(int parent, NSString *name, NSString *destination, struct stat *before, BOOL *present, unsigned long long *budget, WQMStructuredFile *owner)
 {
@@ -129,7 +145,11 @@ static int WQMInspectProgress(void *context);
     BOOL plist = kind == WQMStructuredKindPropertyList;
     _workspace = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"WQMInspect-" stringByAppendingString:NSUUID.UUID.UUIDString]];
     BOOL ok = [NSFileManager.defaultManager createDirectoryAtPath:_workspace withIntermediateDirectories:NO attributes:@{NSFilePosixPermissions:@0700} error:nil];
-    int parent = WQOpenDirectoryNoLinks(_path.stringByDeletingLastPathComponent);
+    NSString *sourceDirectory = _path.stringByDeletingLastPathComponent;
+    BOOL parentBorrowed = wq_grant_acquire(sourceDirectory);
+    BOOL sourceBorrowed = parentBorrowed && wq_grant_acquire(_path);
+    if (!sourceBorrowed) ok = NO;
+    int parent = ok ? WQOpenDirectoryNoLinks(sourceDirectory) : -1;
     unsigned long long budget = plist ? kWQMPropertyListLimit : kWQMDatabaseLimit;
     NSArray *names = plist ? @[_path.lastPathComponent] : @[_path.lastPathComponent, [_path.lastPathComponent stringByAppendingString:@"-wal"], [_path.lastPathComponent stringByAppendingString:@"-journal"]];
     struct stat before[3] = {0}; BOOL present[3] = {NO};
@@ -148,6 +168,8 @@ static int WQMInspectProgress(void *context);
         ok = present[index] ? status == 0 && WQMStableStat(&before[index], &after) : status != 0 && errno == ENOENT;
     }
     if (parent >= 0) close(parent);
+    if (sourceBorrowed) wq_grant_release(_path);
+    if (parentBorrowed) wq_grant_release(sourceDirectory);
     NSString *content = [_workspace stringByAppendingPathComponent:@"content"];
     if (ok && !self.cancelled && plist) {
         NSData *data = [NSData dataWithContentsOfFile:content options:0 error:nil];

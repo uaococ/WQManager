@@ -58,9 +58,12 @@ static NSString *WQMUniquePath(NSString *path)
 
 + (nullable NSData *)readDataAtPath:(NSString *)path maxBytes:(NSUInteger)maxBytes
 {
-    BOOL borrowed = wq_grant_acquire(path.stringByDeletingLastPathComponent);
-    NSData *data = wq_read(path, maxBytes, NULL);
-    if (borrowed) wq_grant_release(path.stringByDeletingLastPathComponent);
+    NSString *directory = path.stringByDeletingLastPathComponent;
+    BOOL parentBorrowed = wq_grant_acquire(directory);
+    BOOL sourceBorrowed = parentBorrowed && wq_grant_acquire(path);
+    NSData *data = sourceBorrowed ? wq_read(path, maxBytes, NULL) : nil;
+    if (sourceBorrowed) wq_grant_release(path);
+    if (parentBorrowed) wq_grant_release(directory);
     return data;
 }
 
@@ -69,9 +72,11 @@ static NSString *WQMUniquePath(NSString *path)
     if (!path.length) return YES;
     if (wq_is_backup_storage_path(path)) return YES;
     NSString *directory = path.stringByDeletingLastPathComponent;
-    BOOL borrowed = wq_grant_acquire(directory);
-    BOOL readOnly = WQMPathIsReadOnly(path);
-    if (borrowed) wq_grant_release(directory);
+    BOOL parentBorrowed = wq_grant_acquire(directory);
+    BOOL pathBorrowed = parentBorrowed && wq_grant_acquire(path);
+    BOOL readOnly = !pathBorrowed || WQMPathIsReadOnly(path);
+    if (pathBorrowed) wq_grant_release(path);
+    if (parentBorrowed) wq_grant_release(directory);
     return readOnly;
 }
 
@@ -84,9 +89,14 @@ static NSString *WQMUniquePath(NSString *path)
     NSString *directory = path.stringByDeletingLastPathComponent;
     BOOL borrowed = wq_grant_acquire(directory);
     NSError *writeError = nil;
-    BOOL ok = [data writeToFile:path options:NSDataWritingAtomic error:&writeError];
-    if (!ok) ok = [data writeToFile:path options:0 error:&writeError];
-    if (borrowed) wq_grant_release(directory);
+    BOOL ok = NO;
+    if (borrowed) {
+        ok = [data writeToFile:path options:NSDataWritingAtomic error:&writeError];
+        if (!ok) ok = [data writeToFile:path options:0 error:&writeError];
+        wq_grant_release(directory);
+    } else {
+        writeError = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteNoPermissionError userInfo:nil];
+    }
     if (!ok && error) *error = writeError.localizedDescription;
     return ok;
 }
@@ -392,15 +402,17 @@ static BOOL WQMZipEnsureParentDirectory(NSString *directory, NSString *parent)
         // path whose folder grant was evicted cannot even be seen to ask
         // for its own grant again.
         NSMutableArray<NSString *> *borrowed = [NSMutableArray new];
+        BOOL authorized = YES;
         for (NSString *path in paths) {
             NSString *folder = path.stringByDeletingLastPathComponent;
-            if (folder.length && ![borrowed containsObject:folder] &&
-                wq_grant_acquire(folder)) [borrowed addObject:folder];
-            if (wq_grant_acquire(path)) [borrowed addObject:path];
+            if (!folder.length || !wq_grant_acquire(folder)) { authorized = NO; break; }
+            [borrowed addObject:folder];
+            if (!wq_grant_acquire(path)) { authorized = NO; break; }
+            [borrowed addObject:path];
         }
-        NSString *failure = nil;
-        NSString *zipPath = [self writeZipForPaths:paths inDirectory:directory
-                                           failure:&failure];
+        NSString *failure = authorized ? nil : WQML(@"ZIP_COMPRESS_FAILED_BODY", @"有些文件没能读出来。");
+        NSString *zipPath = authorized ? [self writeZipForPaths:paths inDirectory:directory
+                                           failure:&failure] : nil;
         for (NSString *path in borrowed) wq_grant_release(path);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (refresh) refresh();
@@ -553,10 +565,13 @@ static BOOL WQMZipEnsureParentDirectory(NSString *directory, NSString *parent)
     }
     __weak UIViewController *weakPresenter = presenter;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        BOOL borrowed = wq_grant_acquire(directory);
+        BOOL parentBorrowed = wq_grant_acquire(directory);
+        BOOL sourceBorrowed = parentBorrowed && wq_grant_acquire(path);
         NSString *failure = nil;
-        BOOL ok = [self extractZip:path toDirectory:directory failure:&failure];
-        if (borrowed) wq_grant_release(directory);
+        BOOL ok = sourceBorrowed && [self extractZip:path toDirectory:directory failure:&failure];
+        if (!sourceBorrowed) failure = WQML(@"ZIP_EXTRACT_FAILED_BODY", @"这个 ZIP 文件读不出来，或格式不受支持。");
+        if (sourceBorrowed) wq_grant_release(path);
+        if (parentBorrowed) wq_grant_release(directory);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (refresh) refresh();
             if (ok) {

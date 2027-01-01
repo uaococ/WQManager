@@ -54,6 +54,15 @@ static NSString *WQMFileSymbolName(NSString *name, BOOL directory)
     return @"doc.text.fill";
 }
 
+static BOOL WQMLensURLIsInsideAppContainer(NSURL *url)
+{
+    if (!url.isFileURL) return NO;
+    NSString *path = url.URLByResolvingSymlinksInPath.path.stringByStandardizingPath;
+    NSString *root = NSHomeDirectory().stringByResolvingSymlinksInPath.stringByStandardizingPath;
+    return [path isEqualToString:root] ||
+        [path hasPrefix:[root stringByAppendingString:@"/"]];
+}
+
 static UIColor *WQMFileTint(NSString *name, BOOL directory)
 {
     if (directory) return [UIColor colorWithRed:0.16 green:0.62 blue:1.00 alpha:1.0];
@@ -940,8 +949,9 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         BOOL borrowed = wq_grant_acquire(directory);
         NSFileManager *fm = NSFileManager.defaultManager;
         NSUInteger landed = 0;
-        for (NSURL *url in urls) {
-            BOOL scoped = [url startAccessingSecurityScopedResource];
+        for (NSURL *url in (borrowed ? urls : @[])) {
+            BOOL scoped = url.isFileURL && [url startAccessingSecurityScopedResource];
+            BOOL appOwned = WQMLensURLIsInsideAppContainer(url);
             NSString *destination = [directory stringByAppendingPathComponent:
                                      url.lastPathComponent];
             if ([fm fileExistsAtPath:destination]) {
@@ -956,7 +966,8 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
                 }
             }
             NSError *error = nil;
-            if ([fm copyItemAtPath:url.path toPath:destination error:&error]) landed++;
+            if ((scoped || appOwned) &&
+                [fm copyItemAtPath:url.path toPath:destination error:&error]) landed++;
             if (scoped) [url stopAccessingSecurityScopedResource];
         }
         if (borrowed) wq_grant_release(directory);

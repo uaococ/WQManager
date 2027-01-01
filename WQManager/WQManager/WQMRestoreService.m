@@ -345,7 +345,11 @@ static BOOL WQMRestoreApply(NSString *container, NSArray<NSString *> *requestedP
                                         @"目标 %@ 不是目录"), part];
             return NO;
         }
-        if (current.st_mode) (void)wq_grant(target);
+        if (current.st_mode && !wq_grant(target)) {
+            if (reason) *reason = WQML(@"RESTORE_ERROR_GRANT_FAILED",
+                                       @"无法取得目标 App 的访问权限");
+            return NO;
+        }
         // What the backup deliberately left out (a quick backup's
         // Library/Caches) is not part of the restore: the current copy
         // stays where it is instead of being purged with the rest of the

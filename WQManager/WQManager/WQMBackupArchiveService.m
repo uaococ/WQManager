@@ -34,6 +34,27 @@ static BOOL WQMArchivePathInsideRoot(NSString *path, NSString *root)
     return [standardPath hasPrefix:[standardRoot stringByAppendingString:@"/"]];
 }
 
+static BOOL WQMArchiveIsSharedImportStagingURL(NSURL *url)
+{
+    if (!url.isFileURL) return NO;
+    NSString *temporaryRoot = NSTemporaryDirectory().stringByStandardizingPath;
+    NSString *parent = url.URLByDeletingLastPathComponent.path.stringByStandardizingPath;
+    NSString *name = url.lastPathComponent;
+    return [parent isEqualToString:temporaryRoot] &&
+        [name hasPrefix:@"WQMSharedImport-"] &&
+        [name.pathExtension caseInsensitiveCompare:@"wqbackup"] == NSOrderedSame;
+}
+
+static BOOL WQMArchiveURLIsInsideAppContainer(NSURL *url)
+{
+    if (!url.isFileURL) return NO;
+    NSString *path = url.URLByResolvingSymlinksInPath.path.stringByStandardizingPath;
+    NSString *root = NSHomeDirectory().stringByResolvingSymlinksInPath;
+    root = root.stringByStandardizingPath;
+    return [path isEqualToString:root] ||
+        [path hasPrefix:[root stringByAppendingString:@"/"]];
+}
+
 static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progress, NSString **reason)
 {
     for (NSString *part in backup.parts) {
@@ -145,7 +166,9 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
 - (void)importBackupAtURL:(NSURL *)sourceURL
                completion:(void (^)(WQMBackupRecord *_Nullable backup, NSError *_Nullable error))completion
 {
-    [self importBackupAtURL:sourceURL adoptStagedDirectory:NO completion:completion];
+    [self importBackupAtURL:sourceURL
+        adoptStagedDirectory:WQMArchiveIsSharedImportStagingURL(sourceURL)
+                  completion:completion];
 }
 
 - (void)importStagedMigrationAtURL:(NSURL *)url
@@ -171,7 +194,13 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
         NSError *error = nil;
         NSURL *temporary = sourceURL;
         if (!adopt) {
-            BOOL scoped = [sourceURL startAccessingSecurityScopedResource];
+            BOOL scoped = sourceURL.isFileURL && [sourceURL startAccessingSecurityScopedResource];
+            BOOL appOwned = WQMArchiveURLIsInsideAppContainer(sourceURL);
+            if (!sourceURL.isFileURL || (!scoped && !appOwned)) {
+                finish(nil, WQMArchiveError(11, WQML(@"ARCHIVE_ERROR_IMPORT_ACCESS",
+                                                      @"无法取得所选备份文件的访问权限")));
+                return;
+            }
             unsigned long long packageBytes = WQMAppsSupportTreeSize(sourceURL.path);
             unsigned long long freeBytes = WQMAppsSupportVolumeAvailableBytes(NSTemporaryDirectory());
             unsigned long long requiredBytes = packageBytes > ULLONG_MAX - WQM_MIN_FREE_SPACE
@@ -463,4 +492,3 @@ static BOOL WQMArchiveVerifyPayload(WQMBackupRecord *backup, NSProgress *progres
 }
 
 @end
-

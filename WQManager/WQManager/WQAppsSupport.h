@@ -44,8 +44,8 @@ static inline BOOL WQAppsSupportErrorIsPermission(NSError * _Nullable error)
 static inline int WQAppsSupportLstatWithGrant(NSString *path, struct stat *info)
 {
     int result = lstat(path.fileSystemRepresentation, info);
-    if (result != 0 && WQAppsSupportErrnoDenied(errno)) {
-        WQAppsSupportRequestAccessIfAvailable(path);
+    if (result != 0 && WQAppsSupportErrnoDenied(errno) &&
+        WQAppsSupportRequestAccessIfAvailable(path)) {
         result = lstat(path.fileSystemRepresentation, info);
     }
     return result;
@@ -55,10 +55,11 @@ static inline int WQAppsSupportOpenReadWithGrant(NSString *path)
 {
     int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0 && WQAppsSupportErrnoDenied(errno)) {
-        WQAppsSupportRequestAccessIfAvailable(path);
-        fd = open(path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        if (fd < 0 && WQAppsSupportErrnoDenied(errno)) {
-            WQAppsSupportRequestAccessIfAvailable(path.stringByDeletingLastPathComponent);
+        if (WQAppsSupportRequestAccessIfAvailable(path)) {
+            fd = open(path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        }
+        if (fd < 0 && WQAppsSupportErrnoDenied(errno) &&
+            WQAppsSupportRequestAccessIfAvailable(path.stringByDeletingLastPathComponent)) {
             fd = open(path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
         }
     }
@@ -71,8 +72,8 @@ static inline NSArray<NSString *> * _Nullable WQAppsSupportContentsOfDirectory(
     NSFileManager *fm = NSFileManager.defaultManager;
     NSError *error = nil;
     NSArray<NSString *> *items = [fm contentsOfDirectoryAtPath:path error:&error];
-    if (!items && WQAppsSupportErrorIsPermission(error)) {
-        WQAppsSupportRequestAccessIfAvailable(path);
+    if (!items && WQAppsSupportErrorIsPermission(error) &&
+        WQAppsSupportRequestAccessIfAvailable(path)) {
         error = nil;
         items = [fm contentsOfDirectoryAtPath:path error:&error];
     }
@@ -83,8 +84,8 @@ static inline NSArray<NSString *> * _Nullable WQAppsSupportContentsOfDirectory(
 static inline ssize_t WQAppsSupportReadlinkWithGrant(NSString *path, char *buffer, size_t size)
 {
     ssize_t length = readlink(path.fileSystemRepresentation, buffer, size);
-    if (length < 0 && WQAppsSupportErrnoDenied(errno)) {
-        WQAppsSupportRequestAccessIfAvailable(path);
+    if (length < 0 && WQAppsSupportErrnoDenied(errno) &&
+        WQAppsSupportRequestAccessIfAvailable(path)) {
         length = readlink(path.fileSystemRepresentation, buffer, size);
     }
     return length;

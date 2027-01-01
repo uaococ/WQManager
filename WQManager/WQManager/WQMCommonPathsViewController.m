@@ -357,8 +357,8 @@ typedef NS_ENUM(NSInteger, WQMCommonSection) {
     if (!path.length) return NO;
     BOOL borrowed = wq_grant_acquire(path);
     NSError *error = nil;
-    NSArray *names = [NSFileManager.defaultManager
-        contentsOfDirectoryAtPath:path error:&error];
+    NSArray *names = borrowed ? [NSFileManager.defaultManager
+        contentsOfDirectoryAtPath:path error:&error] : nil;
     if (borrowed) wq_grant_release(path);
     return names && !error;
 }
@@ -505,13 +505,15 @@ typedef NS_ENUM(NSInteger, WQMCommonSection) {
         NSString *path = [WQMCommonPathsStore caseCorrectedPath:normalized] ?: normalized;
         BOOL borrowed = wq_grant_acquire(path);
         BOOL isDirectory = NO;
-        BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&isDirectory];
+        BOOL exists = borrowed && [NSFileManager.defaultManager
+            fileExistsAtPath:path isDirectory:&isDirectory];
         BOOL parentExists = NO;
         if (!exists) {
             // 父目录存在但本身不存在，和父目录都进不去，分开说。
             NSString *parent = path.stringByDeletingLastPathComponent;
             BOOL parentBorrowed = wq_grant_acquire(parent);
-            parentExists = [NSFileManager.defaultManager fileExistsAtPath:parent];
+            parentExists = parentBorrowed && [NSFileManager.defaultManager
+                fileExistsAtPath:parent];
             if (parentBorrowed) wq_grant_release(parent);
         }
         if (borrowed) wq_grant_release(path);
@@ -602,15 +604,16 @@ typedef NS_ENUM(NSInteger, WQMCommonSection) {
     parent = [WQMCommonPathsStore caseCorrectedPath:parent] ?: parent;
     NSString *fragmentLower = fragment.lowercaseString;
     BOOL borrowed = wq_grant_acquire(parent);
-    NSArray<NSString *> *names = [NSFileManager.defaultManager
-        contentsOfDirectoryAtPath:parent error:nil];
+    NSArray<NSString *> *names = borrowed ? [NSFileManager.defaultManager
+        contentsOfDirectoryAtPath:parent error:nil] : nil;
     NSMutableArray<NSString *> *result = [NSMutableArray array];
     for (NSString *name in [names sortedArrayUsingSelector:@selector(localizedStandardCompare:)]) {
         if (fragmentLower.length &&
             ![name.lowercaseString hasPrefix:fragmentLower]) continue;
         NSString *candidate = [parent stringByAppendingPathComponent:name];
         BOOL isDirectory = NO;
-        if (![NSFileManager.defaultManager fileExistsAtPath:candidate isDirectory:&isDirectory])
+        if (!borrowed || ![NSFileManager.defaultManager
+            fileExistsAtPath:candidate isDirectory:&isDirectory])
             continue;
         if (!isDirectory) continue;
         [result addObject:[candidate stringByAppendingString:@"/"]];

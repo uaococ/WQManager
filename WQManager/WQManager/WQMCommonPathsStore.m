@@ -117,8 +117,8 @@ static NSString *const kWQMPresetCheckCacheKey = @"WQMCommonPathPresetCheckCache
     for (; index < components.count; index++) {
         NSString *typed = components[index];
         BOOL borrowed = wq_grant_acquire(current);
-        NSArray<NSString *> *names = [NSFileManager.defaultManager
-            contentsOfDirectoryAtPath:current error:nil];
+        NSArray<NSString *> *names = borrowed ? [NSFileManager.defaultManager
+            contentsOfDirectoryAtPath:current error:nil] : nil;
         if (borrowed) wq_grant_release(current);
         NSString *actual = typed;
         for (NSString *name in names) {
@@ -142,14 +142,18 @@ static NSString *const kWQMPresetCheckCacheKey = @"WQMCommonPathPresetCheckCache
     // 枚举两个共享容器根目录，逐个读标识符比对。
     for (NSString *root in @[@"/private/var/mobile/Containers/Shared/AppGroup",
                              @"/private/var/containers/Shared/SystemGroup"]) {
-        wq_grant(root);
+        BOOL borrowed = wq_grant_acquire(root);
+        if (!borrowed) continue;
         NSArray<NSString *> *names = [NSFileManager.defaultManager
             contentsOfDirectoryAtPath:root error:nil];
         for (NSString *name in names) {
             NSString *candidate = [root stringByAppendingPathComponent:name];
-            if ([wq_container_label(candidate) isEqualToString:identifier])
+            if ([wq_container_label(candidate) isEqualToString:identifier]) {
+                wq_grant_release(root);
                 return candidate;
+            }
         }
+        wq_grant_release(root);
     }
     return nil;
 }

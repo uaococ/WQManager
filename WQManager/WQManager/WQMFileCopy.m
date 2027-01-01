@@ -57,19 +57,29 @@ static void WQMCopyReleaseGrants(NSArray<NSString *> *paths)
     for (NSString *path in [paths reverseObjectEnumerator]) wq_grant_release(path);
 }
 
+static BOOL WQMCopyHasAllGrants(NSArray<NSString *> *requested, NSArray<NSString *> *borrowed)
+{
+    NSMutableSet<NSString *> *unique = [NSMutableSet set];
+    for (NSString *path in requested) if (path.length) [unique addObject:path];
+    return unique.count == borrowed.count;
+}
+
 static BOOL WQMCopyDeleteMutation(NSString *path, BOOL directory, int *errorOut)
 {
     int result = directory ? rmdir(WQMExactPath(path)) : unlink(WQMExactPath(path));
     int failure = result == 0 ? 0 : errno;
     if (result == 0 || failure == ENOENT) return YES;
     if (failure == EPERM) {
-        NSArray<NSString *> *retryBorrowed = WQMCopyAcquireGrants(@[
-            path.stringByDeletingLastPathComponent ?: @"", path ?: @""]);
+        NSArray<NSString *> *required = @[
+            path.stringByDeletingLastPathComponent ?: @"", path ?: @""];
+        NSArray<NSString *> *retryBorrowed = WQMCopyAcquireGrants(required);
         @try {
-            if (retryBorrowed.count) {
+            if (WQMCopyHasAllGrants(required, retryBorrowed)) {
                 result = directory ? rmdir(WQMExactPath(path)) : unlink(WQMExactPath(path));
                 if (result == 0 || errno == ENOENT) return YES;
                 failure = errno;
+            } else {
+                failure = EPERM;
             }
         } @finally {
             WQMCopyReleaseGrants(retryBorrowed);
@@ -152,22 +162,22 @@ BOOL WQMRemoveItemAtPath(NSString *path)
 
 BOOL WQMDeleteItemAtPath(NSString *path, int *errorOut)
 {
-    NSString *parent = path.stringByDeletingLastPathComponent;
-    NSArray<NSString *> *borrowed = WQMCopyAcquireGrants(@[parent ?: @""]);
-    BOOL pathBorrowed = NO;
+    if (!path.length) {
+        errno = EINVAL;
+        if (errorOut) *errorOut = EINVAL;
+        return NO;
+    }
+    NSArray<NSString *> *required = @[path.stringByDeletingLastPathComponent ?: @"", path];
+    NSArray<NSString *> *borrowed = WQMCopyAcquireGrants(required);
     @try {
+        if (!WQMCopyHasAllGrants(required, borrowed)) {
+            errno = EPERM;
+            if (errorOut) *errorOut = EPERM;
+            return NO;
+        }
         struct stat st;
         int statResult = lstat(WQMExactPath(path), &st);
         int metadataError = statResult == 0 ? 0 : errno;
-        if (statResult != 0 && errno == EPERM) {
-            // The parent grant is the normal requirement for unlink/rmdir.
-            // If metadata is still sandboxed, try the item itself once too.
-            pathBorrowed = wq_grant_acquire(path);
-            if (pathBorrowed) {
-                statResult = lstat(WQMExactPath(path), &st);
-                if (statResult != 0) metadataError = errno;
-            }
-        }
         if (statResult != 0) {
             errno = metadataError;
             if (errno == ENOENT) return YES;
@@ -177,7 +187,6 @@ BOOL WQMDeleteItemAtPath(NSString *path, int *errorOut)
         if (!S_ISDIR(st.st_mode)) {
             return WQMCopyDeleteMutation(path, NO, errorOut);
         }
-        if (!pathBorrowed) pathBorrowed = wq_grant_acquire(path);
         DIR *dir = opendir(WQMExactPath(path));
         if (!dir) {
             int failure = errno;
@@ -201,17 +210,22 @@ BOOL WQMDeleteItemAtPath(NSString *path, int *errorOut)
         if (failure && errorOut) *errorOut = failure;
         return !failure;
     } @finally {
-        if (pathBorrowed) wq_grant_release(path);
         WQMCopyReleaseGrants(borrowed);
     }
 }
 
 BOOL WQMCopyItemVerified(NSString *sourcePath, NSString *stagePath, int *errorOut)
 {
-    NSArray<NSString *> *borrowed = WQMCopyAcquireGrants(@[
+    NSArray<NSString *> *required = @[
         sourcePath.stringByDeletingLastPathComponent ?: @"", sourcePath ?: @"",
-        stagePath.stringByDeletingLastPathComponent ?: @""]);
+        stagePath.stringByDeletingLastPathComponent ?: @""];
+    NSArray<NSString *> *borrowed = WQMCopyAcquireGrants(required);
     @try {
+        if (!WQMCopyHasAllGrants(required, borrowed)) {
+            errno = EPERM;
+            if (errorOut) *errorOut = EPERM;
+            return NO;
+        }
         int failure = 0;
         NSDictionary<NSString *, NSString *> *source = WQMTreeSnapshot(sourcePath, &failure);
         if (!source) {

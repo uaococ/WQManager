@@ -640,11 +640,18 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
 {
     if (![WQMLongOperationBanner startOperationWithTitle:WQML(@"LENS_TRASH_RESTORING", @"正在还原…")
                                                   status:nil cancelHandler:nil]) return;
+    BOOL containerBorrowed = NO;
     if (item.containerPath.length) {
-        wq_grant(item.containerPath);
+        containerBorrowed = wq_grant_acquire(item.containerPath);
+        if (!containerBorrowed) {
+            [WQMLongOperationBanner.shared hide];
+            [self presentMessage:WQML(@"LENS_TRASH_FAILED", @"还原失败")
+                            body:WQML(@"LENS_TRASH_RESTORE_CHANGED", @"原来的容器已被替换或无法访问，没有还原。")];
+            return;
+        }
         if (item.bundleIdentifier.length &&
             ![wq_container_label(item.containerPath) isEqual:item.bundleIdentifier]) {
-            wq_drop_grant(item.containerPath);
+            wq_grant_release(item.containerPath);
             [WQMLongOperationBanner.shared hide];
             [self presentMessage:WQML(@"LENS_TRASH_FAILED", @"还原失败")
                             body:WQML(@"LENS_TRASH_RESTORE_CHANGED", @"原来的容器已被替换或无法访问，没有还原。")];
@@ -658,7 +665,7 @@ static NSString *WQMTrashSourceText(WQMTrashItem *item, WQMTrashSession *session
         beginOperation:WQMOperationKindRestoreFiles
       bundleIdentifier:(item.bundleIdentifier ?: @"")];
     BOOL ok = [WQMTrashStore restoreItem:item error:&error];
-    if (item.containerPath.length) wq_drop_grant(item.containerPath);
+    if (containerBorrowed) wq_grant_release(item.containerPath);
     [WQMLongOperationBanner.shared hide];
     if (ok) [self reloadTrashRemovingPaths:[NSSet setWithObject:item.path ?: @""]];
     else [self reloadTrash];
