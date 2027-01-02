@@ -203,7 +203,7 @@ jobs:
           path: ${{ runner.temp }}/WQManager-v${{ env.FULL_VERSION }}-unsigned.ipa
 
       - name: Delete old latest release
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -211,7 +211,7 @@ jobs:
           gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" || true
 
       - name: Publish latest release
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: latest
