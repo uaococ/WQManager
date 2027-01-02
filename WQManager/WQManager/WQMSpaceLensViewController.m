@@ -41,6 +41,7 @@
 
 
 /// Glyph rules for list rows: the same symbol and colour per kind of item.
+static const NSUInteger WQMLensFolderSizeCacheLimit = 20000;
 static NSString *WQMFileSymbolName(NSString *name, BOOL directory)
 {
     if (directory) return @"folder.fill";
@@ -261,7 +262,10 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     /// 系统共享容器), or nil.
     NSString *_crumbRootLabel;
     NSMutableDictionary<NSString *, NSArray<NSDictionary<NSString *, id> *> *> *_cache;
+    NSMutableDictionary<NSString *, NSDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *> *_sizeCache;
+    NSMutableDictionary<NSString *, NSNumber *> *_levelResultCache;
     NSArray<NSDictionary<NSString *, id> *> *_children;
+    WQMeasureResult _currentLevelResult;
     BOOL _loading;
     BOOL _needsDataRefresh;
     BOOL _browsingCache;
@@ -278,6 +282,8 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         _titles = [NSMutableArray new];
         _paths = [NSMutableArray new];
         _cache = [NSMutableDictionary new];
+        _sizeCache = [NSMutableDictionary new];
+        _levelResultCache = [NSMutableDictionary new];
         _noAccessCache = [NSMutableDictionary new];
         _readOnlyCache = [NSMutableDictionary new];
         _scanQueue = dispatch_queue_create("com.wqmanager.spacelens", DISPATCH_QUEUE_SERIAL);
@@ -333,6 +339,8 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         _titles = [NSMutableArray new];
         _paths = [NSMutableArray new];
         _cache = [NSMutableDictionary new];
+        _sizeCache = [NSMutableDictionary new];
+        _levelResultCache = [NSMutableDictionary new];
         _noAccessCache = [NSMutableDictionary new];
         _readOnlyCache = [NSMutableDictionary new];
         _scanQueue = dispatch_queue_create("com.wqmanager.spacelens", DISPATCH_QUEUE_SERIAL);
@@ -412,6 +420,8 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         _titles = [NSMutableArray arrayWithObject:path.lastPathComponent ?: @""];
         _paths = [NSMutableArray arrayWithObject:path ?: @"/"];
         _cache = [NSMutableDictionary new];
+        _sizeCache = [NSMutableDictionary new];
+        _levelResultCache = [NSMutableDictionary new];
         _noAccessCache = [NSMutableDictionary new];
         _readOnlyCache = [NSMutableDictionary new];
         _scanQueue = dispatch_queue_create("com.wqmanager.spacelens", DISPATCH_QUEUE_SERIAL);
@@ -468,7 +478,10 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     // 正在读的旧结果也要丢弃；页面隐藏时保留标记，回来后再读。
     [_cancellation cancel];
     [_cache removeAllObjects];
+    [_sizeCache removeAllObjects];
+    [_levelResultCache removeAllObjects];
     [_noAccessCache removeAllObjects];
+    [_readOnlyCache removeAllObjects];
     if (self.navigationController.topViewController == self && !self.presentedViewController) {
         [self refreshChangedDataIfNeeded];
     }
@@ -479,7 +492,10 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     if (!_needsDataRefresh || !self.viewIfLoaded.window) return;
     _needsDataRefresh = NO;
     [_cache removeAllObjects];
+    [_sizeCache removeAllObjects];
+    [_levelResultCache removeAllObjects];
     [_noAccessCache removeAllObjects];
+    [_readOnlyCache removeAllObjects];
     [self reloadCurrentLevel];
     if (_searchQuery.length) [self runSearch];
 }
@@ -762,10 +778,17 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
         return;
     }
     unsigned long long total = 0;
-    for (NSDictionary *child in _children) total += [child[WQChildBytesKey] unsignedLongLongValue];
+    BOOL partial = _currentLevelResult == WQMeasureResultLimited ||
+                   _currentLevelResult == WQMeasureResultBudgetExceeded;
+    for (NSDictionary *child in _children) {
+        total += [child[WQChildBytesKey] unsignedLongLongValue];
+        if ([child[WQChildLimitedKey] boolValue]) partial = YES;
+    }
+    NSString *size = WQMFormatBytes(total);
+    if (partial) size = [NSString stringWithFormat:@"≥ %@", size];
     _summaryLabel.text = _children.count
         ? [NSString stringWithFormat:WQML(@"LENS_SUMMARY", @"%lu 项 · %@"),
-           (unsigned long)_children.count, WQMFormatBytes(total)]
+           (unsigned long)_children.count, size]
         : @"";
 }
 
@@ -1149,7 +1172,8 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     [self updateTopBar];
     NSArray<NSDictionary<NSString *, id> *> *cached = _cache[path];
     if (cached) {
-        [self applyChildren:cached result:WQMeasureResultKnown];
+        WQMeasureResult cachedResult = (WQMeasureResult)[_levelResultCache[path] integerValue];
+        [self applyChildren:cached result:cachedResult];
         return;
     }
     [self loadChildrenAtPath:path];
@@ -1171,14 +1195,16 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     [_loadingIndicator startAnimating];
     NSString *name = [_titles.lastObject length] ? _titles.lastObject : (_app.displayName ?: _standaloneTitle);
     _summaryLabel.text = [NSString stringWithFormat:WQML(@"LENS_MEASURING", @"正在测量 %@"), name];
+    NSDictionary *cachedFolderSizes = [_sizeCache copy];
     _footnoteLabel.hidden = YES;
 
     dispatch_async(_scanQueue, ^{
         WQMeasureBudget budget = {0, 20.0};
         WQMeasureResult result = WQMeasureResultMissing;
         WQM_PERF_BEGIN(perfLevel);
-        NSArray<NSDictionary<NSString *, id> *> *children =
-            wq_measure_children(path, token, budget, &result);
+        NSDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *measuredFolderSizes = nil;
+        NSArray<NSDictionary<NSString *, id> *> *children = wq_measure_children_cached(
+            path, token, budget, cachedFolderSizes, &measuredFolderSizes, &result);
         WQM_PERF_END(perfLevel, @"lens.level", @"depth %lu, %lu children, result %ld%@",
                      (unsigned long)path.pathComponents.count, (unsigned long)children.count, (long)result,
                      token.isCancelled ? @", cancelled" : @"");
@@ -1214,6 +1240,13 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
                 return;
             }
             self->_cache[path] = children;
+            self->_levelResultCache[path] = @(result);
+            if (measuredFolderSizes.count) {
+                if (self->_sizeCache.count + measuredFolderSizes.count > WQMLensFolderSizeCacheLimit)
+                    [self->_sizeCache removeAllObjects];
+                if (measuredFolderSizes.count <= WQMLensFolderSizeCacheLimit)
+                    [self->_sizeCache addEntriesFromDictionary:measuredFolderSizes];
+            }
             self->_noAccessCache[path] = noAccess;
             self->_readOnlyCache[path] = readOnly;
             [self applyChildren:children result:result];
@@ -1241,18 +1274,23 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     _loading = NO;
     [_loadingIndicator stopAnimating];
     _children = children;
+    _currentLevelResult = result;
     [self updateSummary];
-
     if (children.count == 0) {
-        [self showUnavailable:WQMeasureResultMissing];
-        _footnoteLabel.text = WQML(@"LENS_EMPTY", @"这个目录是空的。");
+        if (result == WQMeasureResultKnown) {
+            [self showUnavailable:WQMeasureResultMissing];
+            _footnoteLabel.text = WQML(@"LENS_EMPTY", @"这个目录是空的。");
+        } else {
+            [self showUnavailable:result];
+        }
         return;
     }
-
-
-    // Partial measurement (time budget or unreadable subfolders) is not
-    // announced; rows that themselves refuse access carry the mark.
-    _footnoteLabel.hidden = YES;
+    BOOL partial = result == WQMeasureResultLimited || result == WQMeasureResultBudgetExceeded;
+    for (NSDictionary *child in children)
+        if ([child[WQChildLimitedKey] boolValue]) { partial = YES; break; }
+    _footnoteLabel.hidden = !partial;
+    if (partial)
+        _footnoteLabel.text = WQML(@"LENS_SIZE_PARTIAL", @"部分内容未能测量，显示大小为下限。");
     [_tableView reloadData];
     [self updateSummary];
     if (_highlightFileName.length) {
@@ -1318,11 +1356,11 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 
 - (void)refreshPulled:(UIRefreshControl *)control
 {
-    NSString *path = [self currentPath];
-    if (path.length) {
-        [_cache removeObjectForKey:path];
-        [_noAccessCache removeObjectForKey:path];
-    }
+    [_cache removeAllObjects];
+    [_sizeCache removeAllObjects];
+    [_levelResultCache removeAllObjects];
+    [_noAccessCache removeAllObjects];
+    [_readOnlyCache removeAllObjects];
     [control endRefreshing];
     [self reloadCurrentLevel];
     if (_searchQuery.length) [self runSearch];
@@ -1408,7 +1446,15 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
             for (NSDictionary<NSString *, id> *child in source) {
                 if (!removed || ![name isEqualToString:child[WQChildNameKey] ?: @""]) [kept addObject:child];
             }
-            if (level.length) self->_cache[level] = kept;
+            if (removed) {
+                // A file deletion changes every ancestor's folder total; keep
+                // the visible rows, but force cached levels to be measured again.
+                [self->_cache removeAllObjects];
+                [self->_sizeCache removeAllObjects];
+                [self->_levelResultCache removeAllObjects];
+            } else if (level.length) {
+                self->_cache[level] = kept;
+            }
             if ([[self currentPath] isEqualToString:level]) self->_children = kept;
             // Deleted search rows leave the results at once; the walk is
             // not rerun for what is already known to be gone.
@@ -1648,7 +1694,10 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
 {
     // Sizes above this level changed too; drop every cached level.
     [_cache removeAllObjects];
+    [_sizeCache removeAllObjects];
+    [_levelResultCache removeAllObjects];
     [_noAccessCache removeAllObjects];
+    [_readOnlyCache removeAllObjects];
     [self reloadCurrentLevel];
     [self updateTopBar];
     // A rename, paste or new folder changes what the search should find.
@@ -1973,14 +2022,14 @@ static UIColor *WQMFileTint(NSString *name, BOOL directory)
     NSString *relative = child[@"WQMRelativePath"];
     // A search row says where it lives; its folder size was not measured
     // by the walk, so a folder shows no byte count there.
+    NSString *byteCount = WQMFormatBytes([child[WQChildBytesKey] unsignedLongLongValue]);
+    if ([child[WQChildLimitedKey] boolValue]) byteCount = [NSString stringWithFormat:@"≥ %@", byteCount];
     NSString *subtitle = relative.length
         ? [NSString stringWithFormat:@"%@\n%@",
-           directory ? WQML(@"BROWSER_FOLDER", @"文件夹")
-                     : WQMFormatBytes([child[WQChildBytesKey] unsignedLongLongValue]),
+           directory ? WQML(@"BROWSER_FOLDER", @"文件夹") : byteCount,
            relative]
         : [NSString stringWithFormat:@"%@%@",
-           WQMFormatBytes([child[WQChildBytesKey] unsignedLongLongValue]),
-           directory ? WQML(@"LENS_FOLDER", @" · 文件夹") : @""];
+           byteCount, directory ? WQML(@"LENS_FOLDER", @" · 文件夹") : @""];
     BOOL noAccess = child[@"WQMNoAccess"]
         ? [child[@"WQMNoAccess"] boolValue]
         : [_noAccessCache[[self currentPath]] containsObject:child[WQChildNameKey]];

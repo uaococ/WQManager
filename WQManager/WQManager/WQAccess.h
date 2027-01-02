@@ -146,6 +146,15 @@ extern NSString *const WQChildLimitedKey;    // NSNumber (BOOL): some part was u
 NSArray<NSDictionary<NSString *, id> *> *_Nullable wq_measure_children(
     NSString *dir, WQScanCancellation *_Nullable cancellation,
     WQMeasureBudget budget, WQMeasureResult *_Nullable result);
+/// Cached variant used by Space Lens. `cachedFolderSizes` maps absolute folder
+/// paths to records containing WQChildBytesKey and WQChildLimitedKey.
+/// `measuredFolderSizes` receives the folder totals computed during this walk,
+/// including nested folders, so later opens can reuse them without rescanning.
+NSArray<NSDictionary<NSString *, id> *> *_Nullable wq_measure_children_cached(
+    NSString *dir, WQScanCancellation *_Nullable cancellation, WQMeasureBudget budget,
+    NSDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *_Nullable cachedFolderSizes,
+    NSDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *_Nullable *_Nullable measuredFolderSizes,
+    WQMeasureResult *_Nullable result);
 
 // Deletes every item *inside* dir (dir itself stays). No backup — for caches.
 // Adds to *freed the allocated bytes (st_blocks based, as the size displays

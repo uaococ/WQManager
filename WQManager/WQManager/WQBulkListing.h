@@ -13,6 +13,7 @@ typedef struct {
     uint64_t inode;
     off_t size;                  ///< logical size, regular files only
     unsigned long long allocatedSize; ///< space on disk, regular files only
+    BOOL allocatedSizeKnown;     ///< NO when neither getattrlistbulk nor stat reported blocks
     struct timespec modified;
     struct timespec changed;
     const char *name;
@@ -63,6 +64,15 @@ typedef NS_ENUM(NSInteger, WQBulkMeasureOutcome) {
 /// O_NOFOLLOW. `maxEntries` and `maxSeconds` of 0 mean unlimited; every listed
 /// entry, directories included, counts towards `maxEntries`. `entries`, when
 /// given, receives the number of entries visited.
+typedef void (^WQBulkDirectoryMeasureHandler)(NSString *relativePath,
+                                               unsigned long long bytes,
+                                               BOOL complete);
+/// Same bounded walk, reporting each directory's own subtree total when that
+/// subtree finishes. The root passed as `fd` is reported with an empty path.
+WQBulkMeasureOutcome WQBulkMeasureWithDirectoryResults(
+    int fd, unsigned long maxEntries, double maxSeconds,
+    BOOL (^_Nullable shouldStop)(void), WQBulkDirectoryMeasureHandler _Nullable directoryResult,
+    unsigned long long *bytes, unsigned long *_Nullable entries);
 WQBulkMeasureOutcome WQBulkMeasure(int fd, unsigned long maxEntries, double maxSeconds,
                                    BOOL (^_Nullable shouldStop)(void),
                                    unsigned long long *bytes, unsigned long *_Nullable entries);

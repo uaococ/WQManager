@@ -83,6 +83,8 @@ static void WQMCatalogWalk(int fd, NSString *relative, NSMutableArray *files,
                 [directories addObject:@[name, [NSData dataWithBytes:item->name length:item->nameLength],
                                          @(item->device), @(item->inode)]];
             } else if (item->type == WQBulkTypeRegular) {
+                if (!item->allocatedSizeKnown)
+                    WQMCatalogGiveUp(complete, reason, @"allocated size could not be read");
                 WQMFileEntry *file = [WQMFileEntry new];
                 file.relativePath = [prefix stringByAppendingString:name];
                 file.bytes = item->allocatedSize;

@@ -53,13 +53,11 @@ static BOOL WQBulkReadRecord(const char *record, WQBulkEntry *entry)
         memcpy(&entry->size, cursor, sizeof(off_t));
         cursor += sizeof(off_t);
         // ATTR_FILE_ALLOCSIZE packs after ATTR_FILE_DATALENGTH (bit order).
-        // A file system that does not report it falls back to logical size.
         if (returned.fileattr & ATTR_FILE_ALLOCSIZE) {
             off_t allocated = 0;
             memcpy(&allocated, cursor, sizeof(off_t));
             entry->allocatedSize = allocated > 0 ? (unsigned long long)allocated : 0;
-        } else {
-            entry->allocatedSize = entry->size > 0 ? (unsigned long long)entry->size : 0;
+            entry->allocatedSizeKnown = allocated >= 0;
         }
     }
     return YES;
@@ -100,6 +98,7 @@ static int WQBulkListOneByOne(int fd, BOOL (^visit)(const WQBulkEntry *entry))
             entry.inode = st.st_ino;
             entry.size = S_ISREG(st.st_mode) ? st.st_size : 0;
             entry.allocatedSize = S_ISREG(st.st_mode) ? WQMAllocatedBytesForStat(&st) : 0;
+            entry.allocatedSizeKnown = S_ISREG(st.st_mode) && st.st_blocks >= 0;
             entry.modified = st.st_mtimespec;
             entry.changed = st.st_ctimespec;
         }
@@ -111,6 +110,24 @@ static int WQBulkListOneByOne(int fd, BOOL (^visit)(const WQBulkEntry *entry))
     return status;
 }
 
+static void WQBulkReadAllocatedSizeFromStat(int fd, WQBulkEntry *entry)
+{
+    if (entry->type != WQBulkTypeRegular || entry->allocatedSizeKnown) return;
+    char *name = strndup(entry->name, entry->nameLength);
+    if (!name) return;
+    struct stat st = {0};
+    BOOL matches = fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+        S_ISREG(st.st_mode) && st.st_dev == entry->device &&
+        (uint64_t)st.st_ino == entry->inode && st.st_size == entry->size &&
+        st.st_mtimespec.tv_sec == entry->modified.tv_sec &&
+        st.st_mtimespec.tv_nsec == entry->modified.tv_nsec &&
+        st.st_ctimespec.tv_sec == entry->changed.tv_sec &&
+        st.st_ctimespec.tv_nsec == entry->changed.tv_nsec && st.st_blocks >= 0;
+    free(name);
+    if (!matches) return;
+    entry->allocatedSize = WQMAllocatedBytesForStat(&st);
+    entry->allocatedSizeKnown = YES;
+}
 int WQBulkList(int fd, BOOL (^visit)(const WQBulkEntry *entry))
 {
     struct attrlist request = {
@@ -156,6 +173,7 @@ int WQBulkList(int fd, BOOL (^visit)(const WQBulkEntry *entry))
             record += length;
             if (!entry.nameLength || (entry.nameLength == 1 && entry.name[0] == '.') ||
                 (entry.nameLength == 2 && entry.name[0] == '.' && entry.name[1] == '.')) continue;
+            WQBulkReadAllocatedSizeFromStat(fd, &entry);
             delivered = YES;
             if (!visit(&entry)) stop = YES;
         }
@@ -172,17 +190,24 @@ typedef struct {
     double maxSeconds;
     uint64_t started;
     unsigned long entries;
-    unsigned long long bytes;
-    BOOL limited;
     WQBulkMeasureOutcome stop;   ///< Complete means "keep going"
 } WQBulkMeasureState;
-
+typedef struct {
+    unsigned long long bytes;
+    BOOL complete;
+} WQBulkDirectorySummary;
 static uint64_t WQBulkNow(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
-
-static void WQBulkMeasureWalk(int fd, WQBulkMeasureState *state, BOOL (^shouldStop)(void), unsigned depth)
+static WQBulkDirectorySummary WQBulkMeasureWalk(
+    int fd, WQBulkMeasureState *state, BOOL (^shouldStop)(void), unsigned depth,
+    NSString *relativePath, WQBulkDirectoryMeasureHandler directoryResult)
 {
-    if (depth > 256) { state->limited = YES; return; }
-    NSMutableArray<NSData *> *directories = [NSMutableArray new];
+    __block WQBulkDirectorySummary summary = { .complete = YES };
+    if (depth > 256) {
+        summary.complete = NO;
+        if (directoryResult && relativePath) directoryResult(relativePath, 0, NO);
+        return summary;
+    }
+    NSMutableArray<NSArray *> *directories = [NSMutableArray new];
     int status = WQBulkList(fd, ^BOOL(const WQBulkEntry *entry) {
         if (shouldStop && shouldStop()) { state->stop = WQBulkMeasureStopped; return NO; }
         state->entries++;
@@ -195,32 +220,53 @@ static void WQBulkMeasureWalk(int fd, WQBulkMeasureState *state, BOOL (^shouldSt
             state->stop = WQBulkMeasureOverBudget;
             return NO;
         }
-        if (entry->error) { state->limited = YES; return YES; }
+        if (entry->error) { summary.complete = NO; return YES; }
         if (entry->type == WQBulkTypeRegular) {
-            state->bytes += entry->allocatedSize;
+            summary.bytes += entry->allocatedSize;
+            if (!entry->allocatedSizeKnown) summary.complete = NO;
         } else if (entry->type == WQBulkTypeDirectory) {
-            NSMutableData *name = [NSMutableData dataWithBytes:entry->name length:entry->nameLength];
-            [name appendBytes:"" length:1];
-            [directories addObject:name];
+            NSMutableData *nameData = [NSMutableData dataWithBytes:entry->name length:entry->nameLength];
+            [nameData appendBytes:"" length:1];
+            if (directoryResult) {
+                NSString *name = [NSFileManager.defaultManager stringWithFileSystemRepresentation:entry->name
+                                                                                           length:entry->nameLength];
+                NSString *childPath = name
+                    ? (relativePath.length ? [relativePath stringByAppendingPathComponent:name] : name)
+                    : nil;
+                [directories addObject:@[nameData, childPath ?: [NSNull null]]];
+            } else {
+                [directories addObject:@[nameData]];
+            }
         }
         return YES;
     });
-    if (status != 0) state->limited = YES;
-    for (NSData *name in directories) {
-        if (state->stop != WQBulkMeasureComplete) return;
+    if (status != 0) summary.complete = NO;
+    for (NSArray *directory in directories) {
+        if (state->stop != WQBulkMeasureComplete) { summary.complete = NO; break; }
+        NSData *name = directory[0];
         int child = openat(fd, name.bytes, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        if (child < 0) { state->limited = YES; continue; }
-        @autoreleasepool { WQBulkMeasureWalk(child, state, shouldStop, depth + 1); }
+        if (child < 0) { summary.complete = NO; continue; }
+        NSString *childPath = directoryResult
+            ? (directory[1] == [NSNull null] ? nil : directory[1]) : nil;
+        WQBulkDirectorySummary nested;
+        @autoreleasepool {
+            nested = WQBulkMeasureWalk(child, state, shouldStop, depth + 1,
+                                       childPath, directoryResult);
+        }
         close(child);
+        summary.bytes += nested.bytes;
+        if (!nested.complete) summary.complete = NO;
     }
+    if (directoryResult && relativePath) directoryResult(relativePath, summary.bytes, summary.complete);
+    return summary;
 }
-
-WQBulkMeasureOutcome WQBulkMeasure(int fd, unsigned long maxEntries, double maxSeconds,
-                                   BOOL (^shouldStop)(void),
-                                   unsigned long long *bytes, unsigned long *entries)
+WQBulkMeasureOutcome WQBulkMeasureWithDirectoryResults(
+    int fd, unsigned long maxEntries, double maxSeconds, BOOL (^shouldStop)(void),
+    WQBulkDirectoryMeasureHandler directoryResult, unsigned long long *bytes,
+    unsigned long *entries)
 {
-    WQBulkMeasureState state = { .maxEntries = maxEntries, .maxSeconds = maxSeconds, .started = WQBulkNow(),
-                                 .stop = WQBulkMeasureComplete };
+    WQBulkMeasureState state = { .maxEntries = maxEntries, .maxSeconds = maxSeconds,
+                                 .started = WQBulkNow(), .stop = WQBulkMeasureComplete };
     int listing = dup(fd);
     if (listing < 0) { if (bytes) *bytes = 0; return WQBulkMeasureLimited; }
     // The listing reads from the descriptor's offset: walk a duplicate opened at
@@ -228,10 +274,20 @@ WQBulkMeasureOutcome WQBulkMeasure(int fd, unsigned long maxEntries, double maxS
     int fresh = openat(listing, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     close(listing);
     if (fresh < 0) { if (bytes) *bytes = 0; return WQBulkMeasureLimited; }
-    @autoreleasepool { WQBulkMeasureWalk(fresh, &state, shouldStop, 0); }
+    WQBulkDirectorySummary summary;
+    @autoreleasepool {
+        summary = WQBulkMeasureWalk(fresh, &state, shouldStop, 0, @"", directoryResult);
+    }
     close(fresh);
-    if (bytes) *bytes = state.bytes;
+    if (bytes) *bytes = summary.bytes;
     if (entries) *entries = state.entries;
     if (state.stop != WQBulkMeasureComplete) return state.stop;
-    return state.limited ? WQBulkMeasureLimited : WQBulkMeasureComplete;
+    return summary.complete ? WQBulkMeasureComplete : WQBulkMeasureLimited;
+}
+WQBulkMeasureOutcome WQBulkMeasure(int fd, unsigned long maxEntries, double maxSeconds,
+                                   BOOL (^shouldStop)(void), unsigned long long *bytes,
+                                   unsigned long *entries)
+{
+    return WQBulkMeasureWithDirectoryResults(fd, maxEntries, maxSeconds, shouldStop, nil,
+                                             bytes, entries);
 }

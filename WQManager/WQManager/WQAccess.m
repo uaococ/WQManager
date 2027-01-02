@@ -1701,8 +1701,9 @@ BOOL wq_stat(NSString *path, struct stat *st)
     return NO;
 }
 
-WQMeasureResult wq_measure_tree_budgeted(NSString *dir, WQScanCancellation *cancellation,
-                                         unsigned long long *bytes, WQMeasureBudget budget)
+static WQMeasureResult wq_measure_tree_budgeted_reporting(
+    NSString *dir, WQScanCancellation *cancellation, unsigned long long *bytes,
+    WQMeasureBudget budget, void (^directoryResult)(NSString *, unsigned long long, BOOL))
 {
     if (cancellation.isCancelled) return WQMeasureResultCancelled;
     struct stat st = {0};
@@ -1713,7 +1714,6 @@ WQMeasureResult wq_measure_tree_budgeted(NSString *dir, WQScanCancellation *canc
         return WQMeasureResultLimited;
     }
     if (!S_ISDIR(st.st_mode)) return WQMeasureResultLimited;
-
     // Listed with getattrlistbulk: many entries per system call. The system
     // enumerator used before was slower on a device and left some files out of
     // the total (docs/SCAN_INDEX_PLAN.md §9.1).
@@ -1731,8 +1731,20 @@ WQMeasureResult wq_measure_tree_budgeted(NSString *dir, WQScanCancellation *canc
         return WQMeasureResultLimited;
     }
     unsigned long long total = 0;
-    WQBulkMeasureOutcome outcome = WQBulkMeasure(fd, budget.maxEntries, budget.maxSeconds,
-                                                 ^BOOL { return cancellation.isCancelled; }, &total, NULL);
+    WQBulkMeasureOutcome outcome;
+    if (directoryResult) {
+        outcome = WQBulkMeasureWithDirectoryResults(
+            fd, budget.maxEntries, budget.maxSeconds,
+            ^BOOL { return cancellation.isCancelled; },
+            ^(NSString *relativePath, unsigned long long folderBytes, BOOL complete) {
+                NSString *path = relativePath.length
+                    ? [dir stringByAppendingPathComponent:relativePath] : dir;
+                directoryResult(path, folderBytes, complete);
+            }, &total, NULL);
+    } else {
+        outcome = WQBulkMeasure(fd, budget.maxEntries, budget.maxSeconds,
+                                ^BOOL { return cancellation.isCancelled; }, &total, NULL);
+    }
     close(fd);
     if (borrowed) wq_grant_release(dir);
     if (cancellation.isCancelled || outcome == WQBulkMeasureStopped) return WQMeasureResultCancelled;
@@ -1744,7 +1756,11 @@ WQMeasureResult wq_measure_tree_budgeted(NSString *dir, WQScanCancellation *canc
     }
     return WQMeasureResultKnown;
 }
-
+WQMeasureResult wq_measure_tree_budgeted(NSString *dir, WQScanCancellation *cancellation,
+                                         unsigned long long *bytes, WQMeasureBudget budget)
+{
+    return wq_measure_tree_budgeted_reporting(dir, cancellation, bytes, budget, nil);
+}
 WQMeasureResult wq_measure_tree(NSString *dir, WQScanCancellation *cancellation, unsigned long long *bytes)
 {
     WQMeasureBudget unlimited = {0, 0};
@@ -1760,7 +1776,16 @@ NSString *const WQChildLimitedKey = @"limited";
 NSArray<NSDictionary<NSString *, id> *> *wq_measure_children(NSString *dir, WQScanCancellation *cancellation,
                                                             WQMeasureBudget budget, WQMeasureResult *result)
 {
+    return wq_measure_children_cached(dir, cancellation, budget, nil, nil, result);
+}
+NSArray<NSDictionary<NSString *, id> *> *wq_measure_children_cached(
+    NSString *dir, WQScanCancellation *cancellation, WQMeasureBudget budget,
+    NSDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *cachedFolderSizes,
+    NSDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> **measuredFolderSizes,
+    WQMeasureResult *result)
+{
     if (result) *result = WQMeasureResultMissing;
+    if (measuredFolderSizes) *measuredFolderSizes = @{};
     if (cancellation.isCancelled) {
         if (result) *result = WQMeasureResultCancelled;
         return nil;
@@ -1788,6 +1813,7 @@ NSArray<NSDictionary<NSString *, id> *> *wq_measure_children(NSString *dir, WQSc
     CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
     BOOL limited = NO;
     BOOL budgetHit = NO;
+    NSMutableDictionary<NSString *, NSDictionary<NSString *, NSNumber *> *> *measured = [NSMutableDictionary new];
     NSMutableArray<NSDictionary<NSString *, id> *> *entries =
         [NSMutableArray arrayWithCapacity:names.count];
     for (NSString *name in names) {
@@ -1806,19 +1832,35 @@ NSArray<NSDictionary<NSString *, id> *> *wq_measure_children(NSString *dir, WQSc
         unsigned long long bytes = 0;
         BOOL childLimited = NO;
         if (isDirectory) {
-            WQMeasureBudget remaining = budget;
-            if (budget.maxSeconds > 0) {
-                double left = budget.maxSeconds - (CFAbsoluteTimeGetCurrent() - started);
-                if (left <= 0) { budgetHit = YES; break; }
-                remaining.maxSeconds = left;
+            NSDictionary<NSString *, NSNumber *> *cached = cachedFolderSizes[path];
+            NSNumber *cachedBytes = cached[WQChildBytesKey];
+            if ([cachedBytes isKindOfClass:NSNumber.class]) {
+                bytes = cachedBytes.unsignedLongLongValue;
+                childLimited = [cached[WQChildLimitedKey] boolValue];
+            } else {
+                WQMeasureBudget remaining = budget;
+                if (budget.maxSeconds > 0) {
+                    double left = budget.maxSeconds - (CFAbsoluteTimeGetCurrent() - started);
+                    if (left <= 0) { budgetHit = YES; break; }
+                    remaining.maxSeconds = left;
+                }
+                void (^recordFolder)(NSString *, unsigned long long, BOOL) = measuredFolderSizes
+                    ? ^(NSString *folderPath, unsigned long long folderBytes, BOOL complete) {
+                        if (measured.count >= 20000 && !measured[folderPath]) return;
+                        measured[folderPath] = @{
+                            WQChildBytesKey: @(folderBytes),
+                            WQChildLimitedKey: @(!complete),
+                        };
+                    } : nil;
+                WQMeasureResult sub = wq_measure_tree_budgeted_reporting(
+                    path, cancellation, &bytes, remaining, recordFolder);
+                if (sub == WQMeasureResultCancelled) {
+                    if (result) *result = WQMeasureResultCancelled;
+                    return nil;
+                }
+                if (sub == WQMeasureResultBudgetExceeded) budgetHit = YES;
+                if (sub != WQMeasureResultKnown) childLimited = YES;
             }
-            WQMeasureResult sub = wq_measure_tree_budgeted(path, cancellation, &bytes, remaining);
-            if (sub == WQMeasureResultCancelled) {
-                if (result) *result = WQMeasureResultCancelled;
-                return nil;
-            }
-            if (sub == WQMeasureResultBudgetExceeded) budgetHit = YES;
-            if (sub != WQMeasureResultKnown) childLimited = YES;
         } else if (S_ISREG(child.st_mode)) {
             bytes = WQMAllocatedBytesForStat(&child);
         } else {
@@ -1844,6 +1886,7 @@ NSArray<NSDictionary<NSString *, id> *> *wq_measure_children(NSString *dir, WQSc
         *result = budgetHit ? WQMeasureResultBudgetExceeded
                             : (limited ? WQMeasureResultLimited : WQMeasureResultKnown);
     }
+    if (measuredFolderSizes) *measuredFolderSizes = [measured copy];
     return entries;
 }
 
